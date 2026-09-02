@@ -1,1 +1,44 @@
-Welcome to the DiGi.GIS.YOLO.UI wiki!
+DiGi.GIS.YOLO.UI provides the headless prediction runner and WebAPI-backed pipeline orchestrator for Year Built prediction using YOLO and ML.NET.
+
+* **Target Framework:** `net10.0-windows7.0`
+
+## 📖 Guides
+
+* **[[Using-the-ConsoleApp]]** — Step-by-step operational guide for `DiGi.GIS.YOLO.UI.ConsoleApp.exe` with sample configurations, execution workflows, and diagnostic exit codes.
+
+## 🚀 Pipeline Architecture
+
+The Year Built prediction pipeline performs an unattended, end-to-end execution backed by `api.digiproject.uk`:
+
+```
+building_2d + orto_datas -> YOLO detections -> building_data
+                         -> ML feature table -> predicted year
+                         -> year_built_data + building_data."Predicted year built"
+```
+
+1. **Orthophoto Export:** Retrieves building-level imagery crops from `orto_datas` across the target year range.
+2. **YOLO Detection:** Runs the frozen YOLO model via Python runner to detect building bounding boxes and confidences per year.
+3. **Detection Persistence:** Translates bounding box results into per-year detection columns in `building_data`.
+4. **ML Feature Scoring:** Queries the building feature table and evaluates the ML.NET regressor model (`OrtoBuildingDetectionModel.mlnet`) to infer the construction year.
+5. **Dual Persistence:** Stores the inferred year into historical records in `year_built_data` and updates the current `"Predicted year built"` column in `building_data`.
+
+> [!NOTE]
+> `CountyIds` requires database **identifiers** (`id`), never territorial codes (`code`). A territorial code matches no stored building, so every step would report legitimate zeroes; `Query.UnknownCountyIds` catches this up front.
+
+### 🔗 Dependencies
+*   [[DiGi.Core]|https://github.com/ZiolkowskiJakub/DiGi.Core/wiki]
+*   [[DiGi.GIS]|https://github.com/ZiolkowskiJakub/DiGi.GIS/wiki]
+*   [[DiGi.GIS.ML]|https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki]
+*   [[DiGi.GIS.PostgreSQL]|https://github.com/ZiolkowskiJakub/DiGi.GIS.PostgreSQL/wiki]
+*   [[DiGi.GIS.WebAPI]|https://github.com/ZiolkowskiJakub/DiGi.GIS.WebAPI/wiki]
+*   [[DiGi.YOLO]|https://github.com/ZiolkowskiJakub/DiGi.YOLO/wiki]
+
+---
+
+## 🌐 DiGi Ecosystem
+* **Foundational:** [DiGi.Core](https://github.com/ZiolkowskiJakub/DiGi.Core/wiki) | [DiGi.Math](https://github.com/ZiolkowskiJakub/DiGi.Math/wiki) | [DiGi.Unit](https://github.com/ZiolkowskiJakub/DiGi.Unit/wiki) | [DiGi.Log](https://github.com/ZiolkowskiJakub/DiGi.Log/wiki)
+* **Geometry & Graphics:** [DiGi.Geometry](https://github.com/ZiolkowskiJakub/DiGi.Geometry/wiki) | [DiGi.GLTF](https://github.com/ZiolkowskiJakub/DiGi.GLTF/wiki) | [DiGi.Rhino](https://github.com/ZiolkowskiJakub/DiGi.Rhino/wiki)
+* **GIS & Data:** [DiGi.GIS](https://github.com/ZiolkowskiJakub/DiGi.GIS/wiki) | [DiGi.OSM](https://github.com/ZiolkowskiJakub/DiGi.OSM/wiki) | [DiGi.BDOT10k](https://github.com/ZiolkowskiJakub/DiGi.BDOT10k/wiki)
+* **Simulation:** [DiGi.Analytical](https://github.com/ZiolkowskiJakub/DiGi.Analytical/wiki) | [DiGi.Solar](https://github.com/ZiolkowskiJakub/DiGi.Solar/wiki) | [DiGi.Tas](https://github.com/ZiolkowskiJakub/DiGi.Tas/wiki)
+
+*Part of the DiGi software suite for BIM and CAD integrations.*

@@ -1,0 +1,258 @@
+# Using DiGi.GIS.YOLO.UI.ConsoleApp
+
+The `DiGi.GIS.YOLO.UI.ConsoleApp` is the headless prediction runner and WebAPI-backed pipeline orchestrator for Year Built prediction. It runs unattended, fetching orthophoto imagery from `api.digiproject.uk`, executing YOLO object detection, querying building features, evaluating an ML.NET regressor, and persisting the predicted construction year back to PostgreSQL.
+
+---
+
+## 1. Pipeline Overview & Execution Steps
+
+The pipeline coordinates six modular steps per county:
+
+```
+Step 1: Export Images          -> Downloads building-level orthophoto crops into scratch/
+Step 2: Run YOLO Inference     -> Detects building bounding boxes per year into results.bbrf
+Step 3: Parse Detections       -> Extracts per-year detection confidences
+Step 4: Update Building Detections -> Bulk-writes detection columns to building_data (optional)
+Step 5: ML.NET Regressor Scoring   -> Evaluates construction year for detected buildings
+Step 6: Update Predictions         -> Writes to year_built_data and building_data (optional)
+```
+
+Each step is governed by its own boolean flag in the configuration file. This allows safe, read-only dry runs, selective step execution, and cheap resuming when recovering from network drops or server timeouts.
+
+---
+
+## 2. Prerequisites & Environment Setup
+
+### System Requirements
+
+| Component | Requirement | Details |
+|---|---|---|
+| **Operating System** | Windows 10 / 11 / Server | Re-encoding stored orthophoto bytes relies on `System.Drawing.Image`, which requires Windows (`net10.0-windows7.0`). |
+| **.NET Runtime** | .NET 10 Runtime | Required to run `DiGi.GIS.YOLO.UI.ConsoleApp.exe`. |
+| **Python** | Python 3.9+ with `ultralytics` & `torch` | A CUDA-enabled GPU build is strongly recommended — inference runs at **75–90 images/second** on GPU vs ~5 images/second on CPU. |
+| **YOLO Weights** | `model.pt` | Place under `user files/YOLO/models/model.pt`. Copied to `bin/YOLO/models/model.pt` during build. |
+| **ML.NET Model** | `OrtoBuildingDetectionModel.mlnet` | Bundled in `bin/` next to the executable. |
+| **Client API Key** | `user files/GIS_WebAPI_Client.conf` | Contains `Key="<secret>"`. Required for write operations. |
+
+> [!TIP]
+> The runner automatically executes an environment preflight check (`DiGi.YOLO.Query.YOLOEnvironmentResult`) before downloading any imagery. If Python, `ultralytics`, or PyTorch is missing or misconfigured, the process exits within seconds with exit code `2`, avoiding unnecessary image exports.
+
+### Server-Side Requirements (Write Operations)
+
+When writing detections or predicted years, the target WebAPI host enforces tiered API key authorization. In `GIS_WebAPI.conf` on the server:
+
+```ini
+Enabled=true
+Key="<matching-client-key>"
+AllowUpdateBuildingData=true
+AllowUpdateYearBuiltData=true
+```
+
+> [!WARNING]
+> `AllowUpdateBuildingData` reads `GetValue<bool>` with **no default**, so an absent flag evaluates to `false`. If omitted on the host, every write attempt returns HTTP `401 Unauthorized` regardless of whether a valid key is supplied.
+
+---
+
+## 3. Configuration Reference (`YearBuiltPredictionPipelineOptions`)
+
+The pipeline is configured via a JSON options file (by default `YearBuiltPredictionPipelineOptions.json` in the application root).
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `CountyIds` | `List<int>` | `[]` | **Database identifiers** (`id`) of the target counties (never territorial codes). Mandatory. |
+| `ScratchDirectory` | `string` | `"scratch"` | Directory where downloaded images and detection results are stored. Mandatory. |
+| `ModelPath` | `string` | `"user files/YOLO/models/model.pt"` | Path to YOLO model weights (`.pt`). Resolves relative to `bin` or `user files`. |
+| `PythonPath` | `string?` | `null` | Path to `python.exe`. When `null`, automatically discovered from system `PATH`. |
+| `WorkingDirectory` | `string?` | `null` | Execution directory for YOLO scripts. When `null`, resolves to the application base directory. |
+| `Confidence` | `double` | `0.1` | Detection confidence threshold (0.0 to 1.0). |
+| `Years` | `List<int>?` | `null` | Target orthophoto years. When `null`, defaults to `2008..2025`. |
+| `MaxConcurrentRequests` | `int` | `8` | Maximum concurrent image download requests. |
+| `BatchSize` | `int` | `5000` | Chunk size for bulk database update queries. |
+| `ReferenceBatchSize` | `int` | `10000` | Maximum building references requested per feature query (hard-capped at 10 000). |
+| `Resume` | `bool` | `true` | If `true`, skips image files already present on disk in the scratch directory. |
+| `ExportImages` | `bool` | `true` | **Step 1:** Download and extract building orthophoto crops. |
+| `RunPrediction` | `bool` | `true` | **Step 2:** Run YOLO inference over exported images to create `results.bbrf`. |
+| `Score` | `bool` | `true` | **Step 5:** Query feature columns and run the ML.NET regressor. |
+| `UpdateDetections` | `bool` | `false` | **Step 4:** Write 90 detection columns to `building_data`. |
+| `UpdateYearBuiltData` | `bool` | `false` | **Step 6a:** Write timestamped prediction history to `year_built_data`. |
+| `UpdatePredictedYearBuilt` | `bool` | `false` | **Step 6b:** Update the latest year in `building_data."Predicted year built"`. |
+
+> [!CAUTION]
+> **Spelling & Schema Matching:** Deserialization drops unknown or misspelled JSON properties silently. Always refer to `YearBuiltPredictionPipelineOptions.json.template` to verify exact casing.
+
+---
+
+## 4. Step-by-Step Execution Guide
+
+### Step 1: Navigate to the Output Directory
+
+Always execute from the `bin` directory where the executable and resolved assets reside:
+
+```powershell
+Set-Location "bin"
+```
+
+> [!IMPORTANT]
+> Running from outside `bin` causes relative paths (such as `ScratchDirectory` or `ModelPath`) to resolve against unexpected working directories.
+
+### Step 2: Configure Client Authorization
+
+Ensure your WebAPI authorization key is present in `bin/GIS_WebAPI_Client.conf`:
+
+```ini
+Key="your-authorization-key"
+```
+
+### Step 3: Run a Safe Dry-Run (First Pass)
+
+Before writing any data to production tables, run with write flags disabled to verify imagery downloads, detector accuracy, and ML scoring:
+
+```powershell
+.\DiGi.GIS.YOLO.UI.ConsoleApp.exe dry_run_options.json
+```
+
+Inspect the summary printed on completion:
+```text
+=================================================
+ Pipeline execution completed successfully!
+ Buildings: 5412
+ Images: 48910
+ Detections: 48802
+ Predictions: 5410
+ Building Data updated: 0
+ Year Built Data updated: 0
+=================================================
+```
+
+### Step 4: Execute Full Production Pipeline
+
+Enable the write flags (`UpdateDetections`, `UpdateYearBuiltData`, `UpdatePredictedYearBuilt`) in your configuration and execute:
+
+```powershell
+.\DiGi.GIS.YOLO.UI.ConsoleApp.exe production_options.json
+```
+
+---
+
+## 5. Practical Configuration Samples
+
+### Sample 1: Safe Dry-Run (Read-Only Evaluation)
+
+Downloads orthophotos, executes YOLO inference, and computes predicted construction years without updating the database:
+
+```json
+{
+  "CountyIds": [104106],
+  "ScratchDirectory": "scratch",
+  "ModelPath": "user files/YOLO/models/model.pt",
+  "Confidence": 0.1,
+  "MaxConcurrentRequests": 8,
+  "BatchSize": 5000,
+  "Resume": true,
+  "ExportImages": true,
+  "RunPrediction": true,
+  "Score": true,
+  "UpdateDetections": false,
+  "UpdateYearBuiltData": false,
+  "UpdatePredictedYearBuilt": false
+}
+```
+
+### Sample 2: Full End-to-End Production Run
+
+Runs all six stages, updating both `building_data` and `year_built_data`:
+
+```json
+{
+  "CountyIds": [104106],
+  "ScratchDirectory": "scratch",
+  "ModelPath": "user files/YOLO/models/model.pt",
+  "Confidence": 0.1,
+  "MaxConcurrentRequests": 8,
+  "BatchSize": 5000,
+  "ReferenceBatchSize": 10000,
+  "Resume": true,
+  "ExportImages": true,
+  "RunPrediction": true,
+  "Score": true,
+  "UpdateDetections": true,
+  "UpdateYearBuiltData": true,
+  "UpdatePredictedYearBuilt": true
+}
+```
+
+### Sample 3: Fast Resume / Recovery Run
+
+If a run fails during database writes (e.g., due to a temporary network drop or missing server permissions), reuse the already downloaded images and YOLO detections on disk:
+
+```json
+{
+  "CountyIds": [104106],
+  "ScratchDirectory": "scratch",
+  "Resume": true,
+  "ExportImages": false,
+  "RunPrediction": false,
+  "Score": true,
+  "UpdateDetections": true,
+  "UpdateYearBuiltData": true,
+  "UpdatePredictedYearBuilt": true
+}
+```
+
+> [!TIP]
+> Setting `ExportImages: false` and `RunPrediction: false` skips downloading tens of thousands of images and hours of inference, directly reusing `<ScratchDirectory>/<CountyId>/results.bbrf` to complete the database writes in seconds.
+
+### Sample 4: Multi-Part County Configuration
+
+Poland has 18 counties whose territorial area is split into multiple disconnected polygons. BDOT10k stores one row per polygon part in `administrative_areal_2d`. For example, county code `2212` (powiat słupski) consists of parts `73482` and `73485`.
+
+```json
+{
+  "CountyIds": [73482, 73485],
+  "ScratchDirectory": "scratch",
+  "ModelPath": "user files/YOLO/models/model.pt",
+  "Confidence": 0.1,
+  "ExportImages": true,
+  "RunPrediction": true,
+  "Score": true,
+  "UpdateDetections": true,
+  "UpdateYearBuiltData": true,
+  "UpdatePredictedYearBuilt": true
+}
+```
+
+---
+
+## 6. Exit Codes & Diagnostics
+
+`DiGi.GIS.YOLO.UI.ConsoleApp.exe` communicates execution status via process exit codes:
+
+| Exit Code | Meaning | Remediation |
+|:---:|---|---|
+| **`0`** | **Success** | Pipeline finished all requested stages with no step failures. |
+| **`1`** | **Configuration / Argument Error** | Check that the options file exists, `CountyIds` contains positive integers, and `ScratchDirectory` is non-empty. Verify that IDs were supplied, not territorial codes. |
+| **`2`** | **Preflight Environment Failure** | Python environment check failed. Verify that Python 3.9+, `ultralytics`, and PyTorch are installed in the active environment or specified via `PythonPath`. |
+| **`3`** | **Authorization Key Missing** | `GIS_WebAPI_Client.conf` could not be found or contains an empty `Key` value. |
+| **`4`** | **Pipeline Execution Failure** | One or more steps encountered unhandled errors or server-side rejections. Check console error output and Serilog logs. |
+| **`5`** | **Cancelled** | Execution cancelled by the user via `Ctrl+C`. |
+
+---
+
+## 7. Key Operational Gotchas
+
+1. **County IDs vs Territorial Codes:**
+   Never use territorial codes (e.g. `"2212"`, `"1465"`). A county code is not a primary key. `Query.UnknownCountyIds` validates every ID against stored county rows before running. If a code is detected, it terminates the run immediately and logs the exact database identifiers required.
+2. **Only Detected Buildings are Scored:**
+   If the YOLO detector does not detect a building across any orthophoto year, that building has no confidence series feature vector. It is intentionally skipped during ML.NET scoring rather than scored against an invalid blank vector.
+3. **Orthophoto Year Coverage is Variable:**
+   Different counties have different available imagery years in Geoportal. Years with no coverage return zero images and are safely bypassed.
+4. **Graceful Cancellation (`Ctrl+C`):**
+   Pressing `Ctrl+C` triggers an orderly cancellation. Already written rows remain committed in PostgreSQL, and scratch files remain intact for subsequent resumption.
+
+---
+
+## 8. Related Documentation
+
+* [[Home]] — Wiki landing page
+* [DiGi.GIS.ML: Year-Built-Prediction](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki/Year-Built-Prediction) — Machine learning regressor training & metrics
+* [DiGi.YOLO: Running Scripts Manually](https://github.com/ZiolkowskiJakub/DiGi.YOLO/wiki/Running-Scripts-Manually) — Standalone YOLO detection script usage
