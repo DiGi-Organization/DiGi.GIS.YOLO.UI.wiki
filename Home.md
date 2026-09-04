@@ -27,12 +27,12 @@ building_2d + orto_datas -> YOLO detections -> building_data
 > `CountyIds` requires database **identifiers** (`id`), never territorial codes (`code`). A territorial code matches no stored building, so every step would report legitimate zeroes; `Query.UnknownCountyIds` catches this up front.
 
 ### 🔗 Dependencies
-*   [[DiGi.Core]|https://github.com/ZiolkowskiJakub/DiGi.Core/wiki]
-*   [[DiGi.GIS]|https://github.com/ZiolkowskiJakub/DiGi.GIS/wiki]
-*   [[DiGi.GIS.ML]|https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki]
-*   [[DiGi.GIS.PostgreSQL]|https://github.com/ZiolkowskiJakub/DiGi.GIS.PostgreSQL/wiki]
-*   [[DiGi.GIS.WebAPI]|https://github.com/ZiolkowskiJakub/DiGi.GIS.WebAPI/wiki]
-*   [[DiGi.YOLO]|https://github.com/ZiolkowskiJakub/DiGi.YOLO/wiki]
+*   [[DiGi.Core|https://github.com/ZiolkowskiJakub/DiGi.Core/wiki]]
+*   [[DiGi.GIS|https://github.com/ZiolkowskiJakub/DiGi.GIS/wiki]]
+*   [[DiGi.GIS.ML|https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki]]
+*   [[DiGi.GIS.PostgreSQL|https://github.com/ZiolkowskiJakub/DiGi.GIS.PostgreSQL/wiki]]
+*   [[DiGi.GIS.WebAPI|https://github.com/ZiolkowskiJakub/DiGi.GIS.WebAPI/wiki]]
+*   [[DiGi.YOLO|https://github.com/ZiolkowskiJakub/DiGi.YOLO/wiki]]
 
 ---
 
