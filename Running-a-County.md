@@ -87,9 +87,27 @@ Doing this for every county is [DiGi.GIS.PostgreSQL#61](https://github.com/Ziolk
 
 ## 5. Step 2 — the run
 
-**Tray application first.** *Predict year built* asks for the run's whole scope in one dialog: the counties, the scratch and working directories, the interpreter and weights, the confidence threshold, and which steps run. It also settles the run's server behaviour, which used to need an options file: `Resume` and `Clean scratch directory` sit beside each other because they interact — a county that completes and gets cleaned leaves nothing for a later run to resume into — and `Max concurrent requests`, `Batch size` and `Reference batch size` are validated against the same bounds the runner enforces, so a reference batch above the endpoint's 10 000 cap is refused in front of you rather than clamped silently mid-run.
+**Tray application first.** *Predict year built* asks for the run's **scope** and nothing else: the counties, the scratch directory, the interpreter, `Max concurrent requests`, and `Clean scratch directory`. Five controls.
 
-Two members are deliberately **not** in the dialog: `Years` and `Radiuses`. They decide which columns the feature projection asks for, and a range narrower than the one the regressor was trained on hands the model type defaults instead of features — it scores without failing, and the predictions are worse by an amount nothing measures ([DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6)). Leave both `null`; a run that wants anything else there needs the options file below.
+> [!CAUTION]
+> **A tray run has one shape, and it writes.** OK means the full six-step flow — export, detector, write detections, score, write history, write column — over the deployed data of every county selected. There is no read-only tray run any more; the dialog says so above the county list, and the task names the counties back in a confirmation before it launches anything. For a dry run, or for either half of the split recovery passes, use the console app and a template below.
+
+That is [#8](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/8)'s decision applied: the six flags stay on the options class and the console app for hand-driven diagnostics, and *"only the tray-driven default flow collapses them into one combined run."* Eight checkboxes offered 256 combinations of which three were real — the three templates below — and the rest failed late, after the export and the inference had already been paid for.
+
+Fourteen members are deliberately **not** in the dialog, and they are settled in the options file below.
+
+| Not in the dialog | Why |
+|---|---|
+| `ExportImages`, `RunPrediction`, `Score`, `UpdateDetections`, `UpdateYearBuiltData`, `UpdatePredictedYearBuilt` | A tray run is all six. Written on by the prompt, so a run that stored nothing while reporting success is not reachable from the tray. |
+| `Resume` | Fixed on. With the cleanup on it only helps inside one run and on the retry of a county that failed — which keeps its scratch folder for exactly that reason — so off is never the better answer. |
+| `Years`, `Radiuses` | They decide which columns the feature projection asks for. |
+| `Confidence` | Passed to the detector as `--conf`; every detection it lets through is written into the ninety `Prediction Confidence <year>` columns the model reads back. |
+| `ModelPath` | Different weights produce different detections, through the same columns. A path typed in the tray application would also be resolved in the *runner's* directory, so the dialog could not say whether the file exists. |
+| `WorkingDirectory` | Not a choice: the runner writes `predict.py` and `utils.py` into it, and left `null` it is the county's own scratch folder. |
+| `BatchSize` | Sizes the **write** requests only — it never reaches the detector, so it does nothing at all until a write step is on. |
+| `ReferenceBatchSize` | One sensible value: above the endpoint's 10 000 cap is refused server side, below it is the same work in more requests. |
+
+The first four are one hazard: each of them changes what the regressor is handed, and a value that disagrees with what it was trained on hands the model defaults or an unfamiliar feature distribution rather than the features it expects — **it scores without failing**, and the predictions are worse by an amount nothing measures ([DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6)). The feature coverage guard does not catch it either: it refuses only a group that is *wholly* absent. With `UpdateDetections` on, a wrong confidence or wrong weights are stored into `building_data` and read back by every later scoring run, so the mistake outlives the run that made it. Leave `Years` and `Radiuses` `null`, and leave `Confidence` and `ModelPath` at the values the deployed weights were trained against.
 
 One invocation does all six steps: export the imagery, run the detector, write the detection columns, score, write the history and write the column. Copy the combined template, drop the `.template` suffix, put your county identifiers in:
 
