@@ -5,7 +5,9 @@ The standing order for producing Year Built predictions for one county. Scope is
 This page is the operator entry point. [[Using-the-ConsoleApp]] is the reference for every option and exit code; this page says what to run, in what order, and how to know it worked.
 
 > [!IMPORTANT]
-> **This page describes the pipeline as it stands today** — the tray application shelling out to a runner it finds beside itself, and steps 1 and 4 driven by hand. [DiGi.GIS.YOLO.UI#7](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/7) is deciding how the tray app drives the runner and will exercise the tray task on a deployed host for the first time. **This page is due a full review when that issue closes.**
+> **The detections and scoring passes are now a single run.** They used to be two, and the second one rebuilt its building list from the results file on disk rather than from the detection columns already stored — so a scratch directory cleaned between them skipped the county in silence. See §2. The split passes remain available for manual recovery (§6).
+>
+> The tray application finds the runner in `extensions\DiGi.GIS.YOLO.UI.ConsoleApp` beside its own executable, an optional part of the deployment: a machine without it simply does not offer *Predict year built*. [DiGi.GIS.YOLO.UI#7](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/7) still has to exercise that task on a deployed host for the first time.
 
 ---
 
@@ -23,7 +25,7 @@ That is not hypothetical. Słupski was scored for 44 492 buildings with **108 of
 | grid cell coverage | 25 | *Update building data* — `General` |
 | radial ratio | 8 | *Update building data* — `RadialRatios` |
 | population | 18 | *Update building data* — `Statistical` |
-| detection | 90 | **this pipeline**, pass 1 with `UpdateDetections` |
+| detection | 90 | **this pipeline**, with `UpdateDetections` |
 | **total** | **172** | |
 
 ---
@@ -34,11 +36,14 @@ That is not hypothetical. Słupski was scored for 44 492 buildings with **108 of
 |---|---|---|---|
 | **0** | PowerShell | `CheckBuildingDataColumns.ps1 -CountyId <id> -Group` | seconds |
 | **1** | Tray app → *Update building data* | `General`, `Database`, `Occupancy`, `RadialRatios`, `Statistical` | minutes to hours |
-| **2** | Console app, **pass 1** | export imagery, run the detector, write the 90 detection columns | hours — dominated by inference |
-| **3** | Console app, **pass 2** | score from the detections on disk, write `year_built_data` and the column | minutes |
-| **4** | Tray app → *Update building data* | `PredictedYearBuilt` only — **skip when step 3 ran with `UpdatePredictedYearBuilt`** | minutes |
+| **2** | Console app, or tray app → *Predict year built* | one run: export imagery, run the detector, write the 90 detection columns, score, write `year_built_data` and the column | hours — dominated by inference |
+| **3** | Tray app → *Update building data* | `PredictedYearBuilt` only — **skip when step 2 ran with `UpdatePredictedYearBuilt`** | minutes |
 
-Steps 2 and 3 are split deliberately. A single combined pass does work — `UpdateDetections` runs before the feature read inside the same loop — but it makes the dependency incidental rather than explicit, and a detection write that half-fails then scores the county against partly-default features.
+**Steps 2 and 3 used to be two separate runs**, to make the ordering explicit rather than incidental. They are now one, because the split carried a gap that the explicitness did not pay for: the scoring pass rebuilds its list of buildings from `results.bbrf` **on disk**, never from the detection columns it had just written to `building_data`. A scratch directory cleaned between the two runs therefore skipped the county reporting exactly what a county with no detections at all reports — and only one of those is recoverable. A single run has no *between*, and `CleanScratchDirectory` (default `true`) removes the scratch folder of each county that **completes**, so nothing can grow the same dependency again.
+
+The hazard that motivated the split is handled directly instead: when the detection write half-fails, the run now **skips scoring that county** rather than scoring it against columns that are partly this run's and partly whatever preceded them. The county is named in `FailedStepNames` and re-run.
+
+The split passes are still available for manual recovery — §6 — and their templates set `CleanScratchDirectory: false`, which is what makes them work at all.
 
 ---
 
@@ -80,19 +85,21 @@ Doing this for every county is [DiGi.GIS.PostgreSQL#61](https://github.com/Ziolk
 
 ---
 
-## 5. Step 2 — pass 1: imagery, detector, detection columns
+## 5. Step 2 — the run
 
-Both passes ship as committed templates beside the runner. Copy one, drop the `.template` suffix, put your county identifiers in:
+One invocation does all six steps: export the imagery, run the detector, write the detection columns, score, write the history and write the column. Copy the combined template, drop the `.template` suffix, put your county identifiers in:
 
 ```powershell
-Copy-Item "YearBuiltPredictionPipelineOptions.Detections.json.template" "YearBuiltPredictionPipelineOptions.Detections.json"
+Copy-Item "YearBuiltPredictionPipelineOptions.json.template" "YearBuiltPredictionPipelineOptions.json"
 ```
 
 Then run from the runner's own folder, so relative paths resolve against it:
 
 ```powershell
-.\DiGi.GIS.YOLO.UI.ConsoleApp.exe "YearBuiltPredictionPipelineOptions.Detections.json"
+.\DiGi.GIS.YOLO.UI.ConsoleApp.exe "YearBuiltPredictionPipelineOptions.json"
 ```
+
+The committed template ships with all three write flags **off**, so a copied template cannot write deployed data by accident. That is not the configuration that populates a county — for a real run:
 
 ```json
 {
@@ -108,61 +115,35 @@ Then run from the runner's own folder, so relative paths resolve against it:
   "BatchSize": 5000,
   "ReferenceBatchSize": 10000,
   "Resume": true,
+  "CleanScratchDirectory": true,
   "ExportImages": true,
   "RunPrediction": true,
-  "Score": false,
+  "Score": true,
   "UpdateDetections": true,
-  "UpdateYearBuiltData": false,
-  "UpdatePredictedYearBuilt": false
+  "UpdateYearBuiltData": true,
+  "UpdatePredictedYearBuilt": true
 }
 ```
 
-`Score` is **off**, so the run stops after the detection write and does not need the regressor at all.
+`UpdateDetections` writes the 90 detection columns before the scoring step reads all 172 back, inside the same loop — which is why one run works where two used to need an order between them.
 
-What lands on disk, per county identifier:
+> [!CAUTION]
+> **A read-only pass is not the first pass over a new county.** Scoring reads the detection columns from `building_data`, so with `UpdateDetections: false` on a county that has never had them written, `Score` is refused with exit code `4` and both missing groups named. That is the guard working, not a misconfiguration. The first run over a county writes the detections; a dry run — every write flag `false` — is only meaningful afterwards.
+
+What lands on disk while the run is working, per county identifier:
 
 ```
 <ScratchDirectory>/<countyId>/images/<reference>_<year>.jpeg
 <ScratchDirectory>/<countyId>/results.bbrf
 ```
 
+With `CleanScratchDirectory` at its default this is gone once the county finishes — **provided the county recorded no failed step**. A county that failed keeps its folder, so correcting the cause and re-running costs seconds instead of repeating the export and the inference. A cancelled county is cleaned: stopping a run is a deliberate act, not a failure.
+
+The scratch **root** is never removed: the tray application writes the options a run was started with into it, and that is the only record of what the run was asked to do.
+
 **Cost.** Measured over słupski, both polygon parts: 417 034 images, 372 347 detections over 44 492 buildings, with the export taking **30.5 minutes**. Inference dominates the rest at **11.9–12.8 ms/image** on CUDA — roughly 85 minutes for that county. On CPU it is about fifteen times slower and not worth starting.
 
-**Re-running is cheap.** With `Resume: true` a second pass skipped the whole export in **4.5 seconds**, and the detector reproduced `results.bbrf` byte for byte, so the frozen detector is demonstrably deterministic over the same imagery.
-
----
-
-## 6. Step 3 — pass 2: score and store
-
-```powershell
-Copy-Item "YearBuiltPredictionPipelineOptions.Score.json.template" "YearBuiltPredictionPipelineOptions.Score.json"
-.\DiGi.GIS.YOLO.UI.ConsoleApp.exe "YearBuiltPredictionPipelineOptions.Score.json"
-```
-
-```json
-{
-  "CountyIds": [ 104106 ],
-  "ScratchDirectory": "scratch",
-  "ModelPath": "user files/YOLO/models/model.pt",
-  "PythonPath": null,
-  "WorkingDirectory": null,
-  "Confidence": 0.1,
-  "Years": null,
-  "Radiuses": null,
-  "MaxConcurrentRequests": 8,
-  "BatchSize": 5000,
-  "ReferenceBatchSize": 10000,
-  "Resume": true,
-  "ExportImages": false,
-  "RunPrediction": false,
-  "Score": true,
-  "UpdateDetections": false,
-  "UpdateYearBuiltData": true,
-  "UpdatePredictedYearBuilt": true
-}
-```
-
-With `RunPrediction` off the run reads `results.bbrf` straight off disk, so this is minutes rather than hours. A successful run prints its tallies:
+A successful run prints its tallies:
 
 ```text
  Buildings: 5538      Images: 55366      Detections: 52675
@@ -170,18 +151,41 @@ With `RunPrediction` off the run reads `results.bbrf` straight off disk, so this
  Building Data updated: 5538      Year Built Data updated: 5538
 ```
 
-**Want a read-only dry run first?** Take the same file and set `UpdateYearBuiltData` and `UpdatePredictedYearBuilt` to `false`. It scores and reports without storing anything.
-
-> [!CAUTION]
-> A read-only dry run is **pass 2, never pass 1**. On a county whose detection columns have not been written, `Score` is refused with exit code `4` and both missing groups named — which is the guard working, not a failure to configure. Write the detections first.
+> [!WARNING]
+> **`Resume` no longer helps across runs for a county that succeeded.** Its folder is gone, which is the point of §2. A county that **failed** keeps everything, so `Resume` still makes the retry cheap — this is what saves the read-only pass over a fresh county, which is refused by the feature coverage guard only after the export and the inference have already been paid for. A **cancelled** county is cleaned and does restart from the export, so set `CleanScratchDirectory: false` before a run you expect to interrupt.
 
 ---
 
-## 7. Step 4 — re-project the column (usually skip)
+## 6. Advanced — the split passes, for manual recovery
+
+The two-pass templates are still committed and still work. Use them for a detections-only diagnostic pass, to score imagery a previous run left on disk, or to recover a run that failed after the expensive steps. **Both set `CleanScratchDirectory: false`**, which is what makes the hand-off between them possible at all.
+
+```powershell
+Copy-Item "YearBuiltPredictionPipelineOptions.Detections.json.template" "YearBuiltPredictionPipelineOptions.Detections.json"
+.\DiGi.GIS.YOLO.UI.ConsoleApp.exe "YearBuiltPredictionPipelineOptions.Detections.json"
+```
+
+```powershell
+Copy-Item "YearBuiltPredictionPipelineOptions.Score.json.template" "YearBuiltPredictionPipelineOptions.Score.json"
+.\DiGi.GIS.YOLO.UI.ConsoleApp.exe "YearBuiltPredictionPipelineOptions.Score.json"
+```
+
+The detections pass runs `ExportImages`/`RunPrediction`/`UpdateDetections` with `Score` off, so it needs no regressor at all. The scoring pass runs with `ExportImages`/`RunPrediction` off, reading `results.bbrf` straight off disk — minutes rather than hours.
+
+> [!IMPORTANT]
+> **The scoring pass depends on the detections pass's scratch directory still being there.** If it is not, the county is refused with exit code `4` naming the path that was looked for. It is no longer reported as a county with no detections, which is what made this gap invisible in the first place.
+
+**Re-running is cheap.** With `Resume: true` and `CleanScratchDirectory: false`, a second detections pass skipped the whole export in **4.5 seconds**, and the detector reproduced `results.bbrf` byte for byte — so the frozen detector is demonstrably deterministic over the same imagery.
+
+**Want a read-only dry run?** Take the combined file and set `UpdateDetections`, `UpdateYearBuiltData` and `UpdatePredictedYearBuilt` to `false`. It scores and reports without storing anything — on a county whose detections are already stored, per the caution in §5.
+
+---
+
+## 7. Step 3 — re-project the column (usually skip)
 
 Tray application → *Update building data* with **`PredictedYearBuilt` only**. This rebuilds `building_data."Predicted year built"` from the stored `year_built_data` history.
 
-It is **redundant** when step 3 ran with `UpdatePredictedYearBuilt: true`, which writes the column from the same merged data. Use it when the column needs re-projecting on its own — after a history correction, or for a county predicted before the column existed.
+It is **redundant** when step 2 ran with `UpdatePredictedYearBuilt: true`, which writes the column from the same merged data. Use it when the column needs re-projecting on its own — after a history correction, or for a county predicted before the column existed.
 
 ---
 
@@ -196,7 +200,7 @@ Through `api.digiproject.uk`, **sequentially**, never against a local `.conf` �
 | History written | `GET gis/yearbuiltdata/itemsbyreferences` — each reference carries a `PredictedYearBuilt` stamped with the run timestamp |
 | No stranded rows | reference count in equals stored object count out, none duplicated |
 | Labels preserved | references that carried a `UserYearBuilt` still carry it — the run adds to the history, it does not replace it |
-| Idempotent | run step 3 again: same object count, two run stamps, labels intact, column overwritten rather than duplicated |
+| Idempotent | run step 2 again: same object count, two run stamps, labels intact, column overwritten rather than duplicated |
 
 One stamp per run: `PredictedYearBuilt.Source` is `Prediction_{ticks}` and the stored datum keys on it, so a re-run adds one history entry per county rather than one per building.
 
@@ -211,7 +215,7 @@ One stamp per run: `PredictedYearBuilt.Source` is `Prediction_{ticks}` and the s
 | `2` | Environment preflight | Python 3.9+ with `ultralytics` and `torch`, or the `.mlnet` model beside the runner |
 | `3` | Authorization | `GIS_WebAPI_Client.conf` **beside the runner** — see §10 |
 | `4` | Pipeline failure | Read the `[NOTE]` lines: an unresolvable county, or a refused feature group naming the run that fills it |
-| `5` | Cancelled | `Ctrl+C`. Written rows stay committed, scratch files stay on disk, re-run to continue |
+| `5` | Cancelled | `Ctrl+C`. Written rows stay committed. Cancelling is not a failure, so the county in progress is still cleaned unless `CleanScratchDirectory: false` |
 
 Anything other than `0` means no run finished. The tallies of a cancelled or killed run are not a record of what was stored.
 
@@ -226,7 +230,8 @@ Anything other than `0` means no run finished. The tallies of a cancelled or kil
 5. **Misspelt options are dropped silently.** Deserialization ignores unknown properties, so a typo means the default, not an error. Check casing against `YearBuiltPredictionPipelineOptions.json.template`.
 6. **Only detected buildings are scored.** A building the detector never fired on has no per-year confidence series — the feature the regressor is built around — so it is skipped rather than scored on a blank vector. The pipeline therefore predicts for fewer buildings than the deprecated file-based workflow, which scored every row of its table.
 7. **Started from the tray app, paths behave differently.** The two processes do not share a working directory, so the tray task makes `ScratchDirectory` and `WorkingDirectory` absolute before handing them over, and writes the options it used into the scratch directory as `YearBuiltPredictionPipelineOptions.json`. `ModelPath` is deliberately left relative — the weights sit beside the runner.
-8. **Stopping the tray task kills the run.** The whole process tree goes, detector included, so a batch being written may be half written. Every step is idempotent and a stopped run is re-runnable, but its tallies are not a record of what was stored.
+8. **`CleanScratchDirectory` defaults to `true`, and it fires on cancellation but not on failure.** A county that completes has its scratch folder removed — that is what closes the pass 1 / pass 2 gap. A county that **failed** keeps everything, so the retry is cheap. A **cancelled** county is cleaned, because stopping a run is a deliberate act rather than a failure. Set it to `false` for anything you intend to resume or to score in a second pass — the split templates already do.
+9. **Stopping the tray task kills the run.** The whole process tree goes, detector included, so a batch being written may be half written. Every step is idempotent and a stopped run is re-runnable, but its tallies are not a record of what was stored.
 
 ---
 

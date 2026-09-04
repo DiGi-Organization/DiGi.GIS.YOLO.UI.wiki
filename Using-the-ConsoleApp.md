@@ -18,6 +18,7 @@ Step 3: Parse Detections       -> Extracts per-year detection confidences
 Step 4: Update Building Detections -> Bulk-writes detection columns to building_data (optional)
 Step 5: ML.NET Regressor Scoring   -> Evaluates construction year for detected buildings
 Step 6: Update Predictions         -> Writes to year_built_data and building_data (optional)
+Cleanup: Remove scratch/<countyId>  -> Only if the county had no failed step, and CleanScratchDirectory is true
 ```
 
 Each step is governed by its own boolean flag in the configuration file. This allows safe, read-only dry runs, selective step execution, and cheap resuming when recovering from network drops or server timeouts.
@@ -74,12 +75,16 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 | `BatchSize` | `int` | `5000` | Chunk size for bulk database update queries. |
 | `ReferenceBatchSize` | `int` | `10000` | Maximum building references requested per feature query (hard-capped at 10 000). |
 | `Resume` | `bool` | `true` | If `true`, skips image files already present on disk in the scratch directory. |
+| `CleanScratchDirectory` | `bool` | `true` | Deletes `<ScratchDirectory>/<CountyId>/` once the run has finished with that county — **only if that county recorded no failed step**. A failed county keeps its imagery and detections so a re-run is cheap; a cancelled one is cleaned. Set `false` for the split detections-then-score workflow, whose second run reads `results.bbrf` off disk, and for any run you intend to resume. |
 | `ExportImages` | `bool` | `true` | **Step 1:** Download and extract building orthophoto crops. |
 | `RunPrediction` | `bool` | `true` | **Step 2:** Run YOLO inference over exported images to create `results.bbrf`. |
 | `Score` | `bool` | `true` | **Step 5:** Query feature columns and run the ML.NET regressor. |
 | `UpdateDetections` | `bool` | `false` | **Step 4:** Write 90 detection columns to `building_data`. |
 | `UpdateYearBuiltData` | `bool` | `false` | **Step 6a:** Write timestamped prediction history to `year_built_data`. |
 | `UpdatePredictedYearBuilt` | `bool` | `false` | **Step 6b:** Update the latest year in `building_data."Predicted year built"`. |
+
+> [!CAUTION]
+> **`CleanScratchDirectory` and `Resume` pull in opposite directions — but only after a county that succeeded.** With cleanup on, a county that completes leaves nothing on disk, so `Resume` cannot help a later run pick it up. That is the deliberate price of closing the gap where a cleaned scratch directory silently skipped a county whose detection columns were already stored. A county that **failed** keeps its folder, so correcting the cause and re-running costs seconds rather than repeating the export (~30 min) and the inference (~85 min on CUDA). Set `CleanScratchDirectory: false` whenever a later run has to read what a *successful* run wrote — the split workflow being the case that needs it.
 
 > [!CAUTION]
 > **Spelling & Schema Matching:** Deserialization drops unknown or misspelled JSON properties silently. Always refer to `YearBuiltPredictionPipelineOptions.json.template` to verify exact casing.
@@ -161,6 +166,7 @@ Exports the imagery, runs the detector and writes the 90 detection columns, with
   "MaxConcurrentRequests": 8,
   "BatchSize": 5000,
   "Resume": true,
+  "CleanScratchDirectory": false,
   "ExportImages": true,
   "RunPrediction": true,
   "Score": false,
@@ -224,6 +230,7 @@ If a run fails during database writes (e.g., due to a temporary network drop or 
   "CountyIds": [104106],
   "ScratchDirectory": "scratch",
   "Resume": true,
+  "CleanScratchDirectory": false,
   "ExportImages": false,
   "RunPrediction": false,
   "Score": true,
@@ -235,6 +242,9 @@ If a run fails during database writes (e.g., due to a temporary network drop or 
 
 > [!TIP]
 > Setting `ExportImages: false` and `RunPrediction: false` skips downloading tens of thousands of images and hours of inference, directly reusing `<ScratchDirectory>/<CountyId>/results.bbrf` to complete the database writes in seconds.
+
+> [!IMPORTANT]
+> This only works if the run that produced `results.bbrf` was configured with `CleanScratchDirectory: false`. With the default the file is gone, and the run refuses the county with exit code `4` naming the path it looked for — it no longer reports it as a county with no detections.
 
 ### Sample 4: Multi-Part County Configuration
 
@@ -268,7 +278,7 @@ Poland has 18 counties whose territorial area is split into multiple disconnecte
 | **`2`** | **Preflight Environment Failure** | Python environment check failed. Verify that Python 3.9+, `ultralytics`, and PyTorch are installed in the active environment or specified via `PythonPath`. |
 | **`3`** | **Authorization Key Missing** | `GIS_WebAPI_Client.conf` could not be found or contains an empty `Key` value. |
 | **`4`** | **Pipeline Execution Failure** | One or more steps encountered unhandled errors or server-side rejections — **or the run was refused before scoring.** Read the `[NOTE]` lines first: a county identifier that is in no county row, or a feature group (`detection`, `population`) that carries nothing, each name the run that fixes them. Otherwise check console error output and Serilog logs. |
-| **`5`** | **Cancelled** | Execution cancelled by the user via `Ctrl+C`. |
+| **`5`** | **Cancelled** | Execution cancelled by the user via `Ctrl+C`. Written rows stay committed. Cancelling is not a failure, so the county in progress is still cleaned unless `CleanScratchDirectory: false` — set it before starting a run you expect to interrupt. |
 
 ---
 
@@ -281,7 +291,9 @@ Poland has 18 counties whose territorial area is split into multiple disconnecte
 3. **Orthophoto Year Coverage is Variable:**
    Different counties have different available imagery years in Geoportal. Years with no coverage return zero images and are safely bypassed.
 4. **Graceful Cancellation (`Ctrl+C`):**
-   Pressing `Ctrl+C` triggers an orderly cancellation. Already written rows remain committed in PostgreSQL, and scratch files remain intact for subsequent resumption.
+   Pressing `Ctrl+C` triggers an orderly cancellation. Already written rows remain committed in PostgreSQL. Scratch files do **not** remain intact by default — cancelling is a deliberate act rather than a failure, so the county in progress is still cleaned and a restart repeats the export and the inference. Set `CleanScratchDirectory: false` before starting a run you expect to interrupt. (A county that *fails* is treated differently: it keeps its folder.)
+5. **A Missing `results.bbrf` Is A Failure, Not An Empty County:**
+   With `RunPrediction: false` the run rebuilds its building list from `<ScratchDirectory>/<CountyId>/results.bbrf`, never from the detection columns already in `building_data`. If that file is absent the county is reported as a failed step with exit code `4`, naming the path. It used to be logged as a county with no detections and skipped in silence, which is indistinguishable from a county the detector genuinely found nothing in — and only one of the two is recoverable.
 
 ---
 
