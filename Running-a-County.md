@@ -87,6 +87,10 @@ Doing this for every county is [DiGi.GIS.PostgreSQL#61](https://github.com/Ziolk
 
 ## 5. Step 2 — the run
 
+**Tray application first.** *Predict year built* asks for the run's whole scope in one dialog: the counties, the scratch and working directories, the interpreter and weights, the confidence threshold, and which steps run. It also settles the run's server behaviour, which used to need an options file: `Resume` and `Clean scratch directory` sit beside each other because they interact — a county that completes and gets cleaned leaves nothing for a later run to resume into — and `Max concurrent requests`, `Batch size` and `Reference batch size` are validated against the same bounds the runner enforces, so a reference batch above the endpoint's 10 000 cap is refused in front of you rather than clamped silently mid-run.
+
+Two members are deliberately **not** in the dialog: `Years` and `Radiuses`. They decide which columns the feature projection asks for, and a range narrower than the one the regressor was trained on hands the model type defaults instead of features — it scores without failing, and the predictions are worse by an amount nothing measures ([DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6)). Leave both `null`; a run that wants anything else there needs the options file below.
+
 One invocation does all six steps: export the imagery, run the detector, write the detection columns, score, write the history and write the column. Copy the combined template, drop the `.template` suffix, put your county identifiers in:
 
 ```powershell
@@ -152,7 +156,7 @@ A successful run prints its tallies:
 ```
 
 > [!WARNING]
-> **`Resume` no longer helps across runs for a county that succeeded.** Its folder is gone, which is the point of §2. A county that **failed** keeps everything, so `Resume` still makes the retry cheap — this is what saves the read-only pass over a fresh county, which is refused by the feature coverage guard only after the export and the inference have already been paid for. A **cancelled** county is cleaned and does restart from the export, so set `CleanScratchDirectory: false` before a run you expect to interrupt.
+> **`Resume` no longer helps across runs for a county that succeeded.** Its folder is gone, which is the point of §2. A county that **failed** keeps everything, so `Resume` still makes the retry cheap — this is what saves the read-only pass over a fresh county, which is refused by the feature coverage guard only after the export and the inference have already been paid for. A **cancelled** county is cleaned and does restart from the export, so set `CleanScratchDirectory: false` before a run you expect to interrupt — the tray prompt's *Clean scratch directory* checkbox is where.
 
 ---
 
