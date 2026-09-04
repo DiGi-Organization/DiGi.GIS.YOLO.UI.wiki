@@ -2,6 +2,9 @@
 
 The `DiGi.GIS.YOLO.UI.ConsoleApp` is the headless prediction runner and WebAPI-backed pipeline orchestrator for Year Built prediction. It runs unattended, fetching orthophoto imagery from `api.digiproject.uk`, executing YOLO object detection, querying building features, evaluating an ML.NET regressor, and persisting the predicted construction year back to PostgreSQL.
 
+> [!TIP]
+> This page is the **reference** for every option, sample and exit code. For the standing order — which runs must fill which features, in what sequence, before this runner can score a county at all — read **[[Running-a-County]]** first.
+
 ---
 
 ## 1. Pipeline Overview & Execution Steps
@@ -65,7 +68,8 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 | `PythonPath` | `string?` | `null` | Path to `python.exe`. When `null`, automatically discovered from system `PATH`. |
 | `WorkingDirectory` | `string?` | `null` | Execution directory for YOLO scripts. When `null`, resolves to the application base directory. |
 | `Confidence` | `double` | `0.1` | Detection confidence threshold (0.0 to 1.0). |
-| `Years` | `List<int>?` | `null` | Target orthophoto years. When `null`, defaults to `2008..2025`. |
+| `Years` | `Range<int>?` | `null` | Target orthophoto years, as a range object (`{ "Min": 2008, "Max": 2025 }`) — not a list. When `null`, defaults to `2008..2025`. **Leave it null** unless you know the model was trained on the narrower range. |
+| `Radiuses` | `List<double>?` | `null` | Radii of the radial-ratio feature columns. When `null`, the column list applies its own default. **Leave it null** for the same reason as `Years`. |
 | `MaxConcurrentRequests` | `int` | `8` | Maximum concurrent image download requests. |
 | `BatchSize` | `int` | `5000` | Chunk size for bulk database update queries. |
 | `ReferenceBatchSize` | `int` | `10000` | Maximum building references requested per feature query (hard-capped at 10 000). |
@@ -79,6 +83,9 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 
 > [!CAUTION]
 > **Spelling & Schema Matching:** Deserialization drops unknown or misspelled JSON properties silently. Always refer to `YearBuiltPredictionPipelineOptions.json.template` to verify exact casing.
+
+> [!CAUTION]
+> **`Years` and `Radiuses` decide which columns the feature projection asks for.** A range narrower than the one the regressor was trained on hands the model type defaults instead of features, and it scores without failing — the predictions are simply worse by an amount nothing measures. Leave both `null` unless you are deliberately matching a retrained model. Tracked as [DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6).
 
 ---
 
@@ -103,9 +110,14 @@ Ensure your WebAPI authorization key is present in `bin/GIS_WebAPI_Client.conf`:
 Key="your-authorization-key"
 ```
 
-### Step 3: Run a Safe Dry-Run (First Pass)
+### Step 3: Write the Detections, Then Dry-Run
 
-Before writing any data to production tables, run with write flags disabled to verify imagery downloads, detector accuracy, and ML scoring:
+> [!CAUTION]
+> **A read-only dry run is not the first pass.** Scoring reads all 172 features from `building_data`, including the 90 detection columns this pipeline writes itself. On a county whose detections have never been written, a run with `Score: true` is **refused with exit code `4`**, naming the missing feature groups — that is the guard working, not a misconfiguration.
+>
+> So the first pass over a new county writes the detections (`UpdateDetections: true`, `Score: false`), and the dry run comes second. The full order, including the *Update building data* runs that fill the other 82 features, is in **[[Running-a-County]]**.
+
+Once the detections are stored, run with the remaining write flags disabled to verify feature coverage and ML scoring without touching `year_built_data` or the `Predicted year built` column:
 
 ```powershell
 .\DiGi.GIS.YOLO.UI.ConsoleApp.exe dry_run_options.json
@@ -136,9 +148,31 @@ Enable the write flags (`UpdateDetections`, `UpdateYearBuiltData`, `UpdatePredic
 
 ## 5. Practical Configuration Samples
 
+### Sample 0: Detections Only (First Pass Over a New County)
+
+Exports the imagery, runs the detector and writes the 90 detection columns, without scoring anything. This is what makes the county scorable; run it before Sample 1 or Sample 3:
+
+```json
+{
+  "CountyIds": [104106],
+  "ScratchDirectory": "scratch",
+  "ModelPath": "user files/YOLO/models/model.pt",
+  "Confidence": 0.1,
+  "MaxConcurrentRequests": 8,
+  "BatchSize": 5000,
+  "Resume": true,
+  "ExportImages": true,
+  "RunPrediction": true,
+  "Score": false,
+  "UpdateDetections": true,
+  "UpdateYearBuiltData": false,
+  "UpdatePredictedYearBuilt": false
+}
+```
+
 ### Sample 1: Safe Dry-Run (Read-Only Evaluation)
 
-Downloads orthophotos, executes YOLO inference, and computes predicted construction years without updating the database:
+Downloads orthophotos, executes YOLO inference, and computes predicted construction years without updating the database. **Valid only on a county whose detection columns are already stored** — see the caution in §4 Step 3; on a fresh county run Sample 0 first.
 
 ```json
 {
@@ -233,7 +267,7 @@ Poland has 18 counties whose territorial area is split into multiple disconnecte
 | **`1`** | **Configuration / Argument Error** | Check that the options file exists, `CountyIds` contains positive integers, and `ScratchDirectory` is non-empty. Verify that IDs were supplied, not territorial codes. |
 | **`2`** | **Preflight Environment Failure** | Python environment check failed. Verify that Python 3.9+, `ultralytics`, and PyTorch are installed in the active environment or specified via `PythonPath`. |
 | **`3`** | **Authorization Key Missing** | `GIS_WebAPI_Client.conf` could not be found or contains an empty `Key` value. |
-| **`4`** | **Pipeline Execution Failure** | One or more steps encountered unhandled errors or server-side rejections. Check console error output and Serilog logs. |
+| **`4`** | **Pipeline Execution Failure** | One or more steps encountered unhandled errors or server-side rejections — **or the run was refused before scoring.** Read the `[NOTE]` lines first: a county identifier that is in no county row, or a feature group (`detection`, `population`) that carries nothing, each name the run that fixes them. Otherwise check console error output and Serilog logs. |
 | **`5`** | **Cancelled** | Execution cancelled by the user via `Ctrl+C`. |
 
 ---
@@ -253,6 +287,7 @@ Poland has 18 counties whose territorial area is split into multiple disconnecte
 
 ## 8. Related Documentation
 
+* [[Running-a-County]] — The standing operator recipe: run order, readiness check, verification
 * [[Home]] — Wiki landing page
 * [DiGi.GIS.ML: Year-Built-Prediction](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki/Year-Built-Prediction) — Machine learning regressor training & metrics
 * [DiGi.YOLO: Running Scripts Manually](https://github.com/ZiolkowskiJakub/DiGi.YOLO/wiki/Running-Scripts-Manually) — Standalone YOLO detection script usage

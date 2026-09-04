@@ -4,6 +4,7 @@ DiGi.GIS.YOLO.UI provides the headless prediction runner and WebAPI-backed pipel
 
 ## 📖 Guides
 
+* **[[Running-a-County]]** — The standing operator recipe: what to run, in what order, and how to tell a county is ready. Start here.
 * **[[Using-the-ConsoleApp]]** — Step-by-step operational guide for `DiGi.GIS.YOLO.UI.ConsoleApp.exe` with sample configurations, execution workflows, and diagnostic exit codes.
 
 ## 🚀 Pipeline Architecture
