@@ -7,6 +7,12 @@ DiGi.GIS.YOLO.UI provides the headless prediction runner and WebAPI-backed pipel
 * **[[Running-a-County]]** — The standing operator recipe: what to run, in what order, and how to tell a county is ready. Start here.
 * **[[Using-the-ConsoleApp]]** — Step-by-step operational guide for `DiGi.GIS.YOLO.UI.ConsoleApp.exe` with sample configurations, execution workflows, and diagnostic exit codes.
 
+## 🖥️ Two run surfaces
+
+The pipeline is always executed by `DiGi.GIS.YOLO.UI.ConsoleApp.exe`, started either **by hand with an options file** — every flag available, for diagnostics and manual recovery — or **from the tray application** (`DiGi.GIS.PostgreSQL.UI` → *Predict year built*), which asks only for the run's scope and then runs the full six-step flow over it.
+
+On a deployed host the runner is an **optional extension** of the tray application, at `<DiGi.GIS.PostgreSQL.UI>\extensions\DiGi.GIS.YOLO.UI.ConsoleApp`, opted into per machine at deployment. A host without it does not offer the task at all, so a database machine that will never score a building carries none of the ML payload. This class library itself has no ML dependency — the weight is all in the ConsoleApp.
+
 ## 🚀 Pipeline Architecture
 
 The Year Built prediction pipeline performs an unattended, end-to-end execution backed by `api.digiproject.uk`:

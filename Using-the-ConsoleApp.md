@@ -40,6 +40,8 @@ Each step is governed by its own boolean flag in the configuration file. This al
 
 > [!TIP]
 > The runner automatically executes an environment preflight check (`DiGi.YOLO.Query.YOLOEnvironmentResult`) before downloading any imagery. If Python, `ultralytics`, or PyTorch is missing or misconfigured, the process exits within seconds with exit code `2`, avoiding unnecessary image exports.
+>
+> The **weights** are preflighted alongside the interpreter, resolved exactly as the county loop resolves them, and a path that resolves to nothing is refused with exit code `2` — the environment code, alongside the interpreter and the `.mlnet` model — before the export rather than after it. That check was added because it was missing: `YOLOEnvironmentResult` probes only a model it was actually given, so a `ModelPath` of `null` passed the preflight silently and then failed on the first county — after that county's imagery had already been exported.
 
 ### Server-Side Requirements (Write Operations)
 
@@ -98,22 +100,39 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 
 ### Step 1: Navigate to the Output Directory
 
-Always execute from the `bin` directory where the executable and resolved assets reside:
+Always execute from the directory holding the executable and its resolved assets. **Where that is depends on how the machine got the runner:**
+
+| | Location |
+|---|---|
+| Workspace checkout | `DiGi.GIS.YOLO.UI\bin` |
+| Deployed host | `<DiGi.GIS.PostgreSQL.UI>\extensions\DiGi.GIS.YOLO.UI.ConsoleApp` |
+
+On a deployed host the runner ships as an **optional extension of the tray application** rather than as a folder of its own — a machine flagged as ML-capable receives it, and one that will never score a building does not. The weights, `OrtoBuildingDetectionModel.mlnet` and the runner's own `GIS_WebAPI_Client.conf` sit beside the executable either way.
 
 ```powershell
-Set-Location "bin"
+# workspace checkout
+Set-Location "DiGi.GIS.YOLO.UI\bin"
+
+# deployed host
+Set-Location "<DiGi.GIS.PostgreSQL.UI>\extensions\DiGi.GIS.YOLO.UI.ConsoleApp"
 ```
 
 > [!IMPORTANT]
-> Running from outside `bin` causes relative paths (such as `ScratchDirectory` or `ModelPath`) to resolve against unexpected working directories.
+> Running from outside that directory causes relative paths (such as `ScratchDirectory` or `ModelPath`) to resolve against unexpected working directories.
+
+> [!WARNING]
+> **The `YearBuiltPredictionPipelineOptions.json` sitting beside the executable may not be the committed default.** `CopyUserFiles` overwrites it with whatever the build machine had in `user files`, and that copy travels to the deployed host. Check its `CountyIds` and its write flags before running it by name.
 
 ### Step 2: Configure Client Authorization
 
-Ensure your WebAPI authorization key is present in `bin/GIS_WebAPI_Client.conf`:
+Ensure your WebAPI authorization key is present in `GIS_WebAPI_Client.conf` **beside the runner's own executable**:
 
 ```ini
 Key="your-authorization-key"
 ```
+
+> [!IMPORTANT]
+> **There are two of these files and they are unrelated.** The tray application authorizes with the one beside *it*; the runner authorizes with the one beside itself, even when the tray application started the run. An exit code `3` from a tray-started run is almost always the runner's copy.
 
 ### Step 3: Write the Detections, Then Dry-Run
 

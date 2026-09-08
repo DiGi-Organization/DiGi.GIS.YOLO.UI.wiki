@@ -94,7 +94,7 @@ Doing this for every county is [DiGi.GIS.PostgreSQL#61](https://github.com/Ziolk
 
 That is [#8](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/8)'s decision applied: the six flags stay on the options class and the console app for hand-driven diagnostics, and *"only the tray-driven default flow collapses them into one combined run."* Eight checkboxes offered 256 combinations of which three were real — the three templates below — and the rest failed late, after the export and the inference had already been paid for.
 
-Fourteen members are deliberately **not** in the dialog, and they are settled in the options file below.
+Fourteen members are deliberately **not** in the dialog. A console run settles them in the options file below; **a tray run has no options file to read, so it takes them from the defaults on `YearBuiltPredictionPipelineOptions`** and writes the result into the scratch directory. Those defaults are therefore part of the tray contract rather than a convenience — see the note under `ModelPath`.
 
 | Not in the dialog | Why |
 |---|---|
@@ -102,7 +102,7 @@ Fourteen members are deliberately **not** in the dialog, and they are settled in
 | `Resume` | Fixed on. With the cleanup on it only helps inside one run and on the retry of a county that failed — which keeps its scratch folder for exactly that reason — so off is never the better answer. |
 | `Years`, `Radiuses` | They decide which columns the feature projection asks for. |
 | `Confidence` | Passed to the detector as `--conf`; every detection it lets through is written into the ninety `Prediction Confidence <year>` columns the model reads back. |
-| `ModelPath` | Different weights produce different detections, through the same columns. A path typed in the tray application would also be resolved in the *runner's* directory, so the dialog could not say whether the file exists. |
+| `ModelPath` | Different weights produce different detections, through the same columns. A path typed in the tray application would also be resolved in the *runner's* directory, so the dialog could not say whether the file exists. It defaults to `user files/YOLO/models/model.pt`, which is where the deployment puts the weights — a tray run has no other way to name them, and the default is what makes one work at all. |
 | `WorkingDirectory` | Not a choice: the runner writes `predict.py` and `utils.py` into it, and left `null` it is the county's own scratch folder. |
 | `BatchSize` | Sizes the **write** requests only — it never reaches the detector, so it does nothing at all until a write step is on. |
 | `ReferenceBatchSize` | One sensible value: above the endpoint's 10 000 cap is refused server side, below it is the same work in more requests. |
@@ -115,9 +115,13 @@ One invocation does all six steps: export the imagery, run the detector, write t
 .\DiGi.GIS.YOLO.UI.ConsoleApp.exe "YearBuiltPredictionPipelineOptions.json"
 ```
 
-Edits in the runner folder do not survive the next build — `CopyFiles` re-copies the committed default — so a permanent local configuration belongs in `user files/YearBuiltPredictionPipelineOptions.json`, which `CopyUserFiles` overwrites onto it.
+**The runner's own folder is not the same place on a deployed machine.** In a workspace checkout it is `DiGi.GIS.YOLO.UI\bin`; on a deployed host the runner ships as an optional extension of the tray application and lives in `<DiGi.GIS.PostgreSQL.UI>\extensions\DiGi.GIS.YOLO.UI.ConsoleApp`. The weights, the `.mlnet` model and the runner's own `GIS_WebAPI_Client.conf` sit beside the executable in both.
 
-The committed template ships with all three write flags **off**, so a copied template cannot write deployed data by accident. That is not the configuration that populates a county — for a real run:
+Edits in the runner folder do not survive the next build — `CopyFiles` re-copies the committed default — so a permanent local configuration belongs in `user files/YearBuiltPredictionPipelineOptions.json`, which `CopyUserFiles` overwrites onto it. That overwrite reaches the deployed folder too, so **the `YearBuiltPredictionPipelineOptions.json` sitting next to a deployed runner is whatever was in the build machine's `user files`, not the committed default** — check its `CountyIds` before running it by name.
+
+`YearBuiltPredictionPipelineOptions.json` — the combined template, and only that one — ships with all three write flags **off**, so copying *it* cannot write deployed data by accident. **The two split templates in §6 do not:** `…Score.json` ships `UpdateYearBuiltData` and `UpdatePredictedYearBuilt` both `true`, and `…Detections.json` ships `UpdateDetections: true`. Read the flags of whichever file you copied rather than trusting the folder.
+
+The off-by-default combined template is not the configuration that populates a county — for a real run:
 
 ```json
 {
@@ -161,13 +165,16 @@ The scratch **root** is never removed: the tray application writes the options a
 
 **Cost.** Measured over słupski, both polygon parts: 417 034 images, 372 347 detections over 44 492 buildings, with the export taking **30.5 minutes**. Inference dominates the rest at **11.9–12.8 ms/image** on CUDA — roughly 85 minutes for that county. On CPU it is about fifteen times slower and not worth starting.
 
-A successful run prints its tallies:
+A successful run prints its tallies. This is 104106, the whole six-step flow in one run:
 
 ```text
  Buildings: 5538      Images: 55366      Detections: 52675
  Predictions: 5538
- Building Data updated: 5538      Year Built Data updated: 5538
+ Building Data updated: 11076      Year Built Data updated: 5538
 ```
+
+> [!NOTE]
+> **`Building Data updated` is not a row count, and on a combined run it is twice the building count.** It accumulates at two places — once when the detection columns are written and once when the predicted year built column is — so a run with both steps on counts every building twice. 2 × 5538 = 11 076. Only a run with one of the two on prints a figure equal to the buildings, which is what the split templates in §6 do. Compare it against the buildings, doubled, rather than against the buildings.
 
 > [!WARNING]
 > **`Resume` no longer helps across runs for a county that succeeded.** Its folder is gone, which is the point of §2. A county that **failed** keeps everything, so `Resume` still makes the retry cheap — this is what saves the read-only pass over a fresh county, which is refused by the feature coverage guard only after the export and the inference have already been paid for. A **cancelled** county is cleaned and does restart from the export, so set `CleanScratchDirectory: false` before a run you expect to interrupt — the tray prompt's *Clean scratch directory* checkbox is where.
@@ -228,7 +235,7 @@ One stamp per run: `PredictedYearBuilt.Source` is `Prediction_{ticks}` and the s
 |---:|---|---|
 | `0` | Succeeded | — |
 | `1` | Configuration | Options file found? `CountyIds` positive? `ScratchDirectory` non-empty? **Identifiers, not codes?** |
-| `2` | Environment preflight | Python 3.9+ with `ultralytics` and `torch`, or the `.mlnet` model beside the runner |
+| `2` | Environment preflight | Python 3.9+ with `ultralytics` and `torch`, the detector weights `ModelPath` resolves to, or the `.mlnet` model beside the runner. All three are checked before a single image is exported |
 | `3` | Authorization | `GIS_WebAPI_Client.conf` **beside the runner** — see §10 |
 | `4` | Pipeline failure | Read the `[NOTE]` lines: an unresolvable county, or a refused feature group naming the run that fills it |
 | `5` | Cancelled | `Ctrl+C`. Written rows stay committed. Cancelling is not a failure, so the county in progress is still cleaned unless `CleanScratchDirectory: false` |
@@ -245,9 +252,10 @@ Anything other than `0` means no run finished. The tallies of a cancelled or kil
 4. **Host flags gate every write.** `AllowUpdateBuildingData` and `AllowUpdateYearBuiltData` are read with no default, so an absent flag is `false` and every write returns `401` however valid the key is.
 5. **Misspelt options are dropped silently.** Deserialization ignores unknown properties, so a typo means the default, not an error. Check casing against `YearBuiltPredictionPipelineOptions.json`.
 6. **Only detected buildings are scored.** A building the detector never fired on has no per-year confidence series — the feature the regressor is built around — so it is skipped rather than scored on a blank vector. The pipeline therefore predicts for fewer buildings than the deprecated file-based workflow, which scored every row of its table.
-7. **Started from the tray app, paths behave differently.** The two processes do not share a working directory, so the tray task makes `ScratchDirectory` and `WorkingDirectory` absolute before handing them over, and writes the options it used into the scratch directory as `YearBuiltPredictionPipelineOptions.json`. `ModelPath` is deliberately left relative — the weights sit beside the runner.
+7. **Started from the tray app, paths behave differently — and a relative scratch path lands inside the deployment.** The two processes do not share a working directory, so the tray task makes `ScratchDirectory` and `WorkingDirectory` absolute before handing them over, and writes the options it used into the scratch directory as `YearBuiltPredictionPipelineOptions.json`. It resolves them **against the tray application's own folder**, which on a deployed host is the deployment directory itself — so a bare `scratch` exports tens of thousands of images into the installed application, and into whatever backs it up or syncs it. **Type an absolute path on a local disk.** `ModelPath` is deliberately left relative and is resolved against the *runner* instead, so the weights are found beside it in both a checkout and a deployment.
 8. **`CleanScratchDirectory` defaults to `true`, and it fires on cancellation but not on failure.** A county that completes has its scratch folder removed — that is what closes the pass 1 / pass 2 gap. A county that **failed** keeps everything, so the retry is cheap. A **cancelled** county is cleaned, because stopping a run is a deliberate act rather than a failure. Set it to `false` for anything you intend to resume or to score in a second pass — the split templates already do.
 9. **Stopping the tray task kills the run.** The whole process tree goes, detector included, so a batch being written may be half written. Every step is idempotent and a stopped run is re-runnable, but its tallies are not a record of what was stored.
+10. **On a machine that also holds a checkout, two tray applications carry the same icon.** `DiGi.GIS.PostgreSQL.UI.Application.exe` runs from the deployment *and* from `DiGi.GIS.PostgreSQL.UI\bin`, both find a runner beside themselves under `extensions\`, and neither says which one you opened. Confirm it before concluding anything about a deployment: the log the run writes is under the folder the application was started from, and `Get-Process DiGi.GIS.PostgreSQL.UI.Application | Select-Object Path` settles it. A run started from `bin` also holds its assemblies open against the next build.
 
 ---
 
