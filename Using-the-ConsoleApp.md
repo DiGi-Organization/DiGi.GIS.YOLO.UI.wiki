@@ -87,7 +87,7 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 > **`CleanScratchDirectory` and `Resume` pull in opposite directions — but only after a county that succeeded.** With cleanup on, a county that completes leaves nothing on disk, so `Resume` cannot help a later run pick it up. That is the deliberate price of closing the gap where a cleaned scratch directory silently skipped a county whose detection columns were already stored. A county that **failed** keeps its folder, so correcting the cause and re-running costs seconds rather than repeating the export (~30 min) and the inference (~85 min on CUDA). Set `CleanScratchDirectory: false` whenever a later run has to read what a *successful* run wrote — the split workflow being the case that needs it.
 
 > [!CAUTION]
-> **Spelling & Schema Matching:** Deserialization drops unknown or misspelled JSON properties silently. Always refer to `YearBuiltPredictionPipelineOptions.json.template` to verify exact casing.
+> **Spelling & Schema Matching:** Deserialization drops unknown or misspelled JSON properties silently. Always refer to `YearBuiltPredictionPipelineOptions.json` to verify exact casing.
 
 > [!CAUTION]
 > **`Years` and `Radiuses` decide which columns the feature projection asks for.** A range narrower than the one the regressor was trained on hands the model type defaults instead of features, and it scores without failing — the predictions are simply worse by an amount nothing measures. Leave both `null` unless you are deliberately matching a retrained model. Tracked as [DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6).

@@ -109,17 +109,13 @@ Fourteen members are deliberately **not** in the dialog, and they are settled in
 
 The first four are one hazard: each of them changes what the regressor is handed, and a value that disagrees with what it was trained on hands the model defaults or an unfamiliar feature distribution rather than the features it expects — **it scores without failing**, and the predictions are worse by an amount nothing measures ([DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6)). The feature coverage guard does not catch it either: it refuses only a group that is *wholly* absent. With `UpdateDetections` on, a wrong confidence or wrong weights are stored into `building_data` and read back by every later scoring run, so the mistake outlives the run that made it. Leave `Years` and `Radiuses` `null`, and leave `Confidence` and `ModelPath` at the values the deployed weights were trained against.
 
-One invocation does all six steps: export the imagery, run the detector, write the detection columns, score, write the history and write the column. Copy the combined template, drop the `.template` suffix, put your county identifiers in:
-
-```powershell
-Copy-Item "YearBuiltPredictionPipelineOptions.json.template" "YearBuiltPredictionPipelineOptions.json"
-```
-
-Then run from the runner's own folder, so relative paths resolve against it:
+One invocation does all six steps: export the imagery, run the detector, write the detection columns, score, write the history and write the column. The committed default already has its final name — put your county identifiers in, then run from the runner's own folder, so relative paths resolve against it:
 
 ```powershell
 .\DiGi.GIS.YOLO.UI.ConsoleApp.exe "YearBuiltPredictionPipelineOptions.json"
 ```
+
+Edits in the runner folder do not survive the next build — `CopyFiles` re-copies the committed default — so a permanent local configuration belongs in `user files/YearBuiltPredictionPipelineOptions.json`, which `CopyUserFiles` overwrites onto it.
 
 The committed template ships with all three write flags **off**, so a copied template cannot write deployed data by accident. That is not the configuration that populates a county — for a real run:
 
@@ -183,12 +179,10 @@ A successful run prints its tallies:
 The two-pass templates are still committed and still work. Use them for a detections-only diagnostic pass, to score imagery a previous run left on disk, or to recover a run that failed after the expensive steps. **Both set `CleanScratchDirectory: false`**, which is what makes the hand-off between them possible at all.
 
 ```powershell
-Copy-Item "YearBuiltPredictionPipelineOptions.Detections.json.template" "YearBuiltPredictionPipelineOptions.Detections.json"
 .\DiGi.GIS.YOLO.UI.ConsoleApp.exe "YearBuiltPredictionPipelineOptions.Detections.json"
 ```
 
 ```powershell
-Copy-Item "YearBuiltPredictionPipelineOptions.Score.json.template" "YearBuiltPredictionPipelineOptions.Score.json"
 .\DiGi.GIS.YOLO.UI.ConsoleApp.exe "YearBuiltPredictionPipelineOptions.Score.json"
 ```
 
@@ -249,7 +243,7 @@ Anything other than `0` means no run finished. The tallies of a cancelled or kil
 2. **Leave `Years` and `Radiuses` `null`.** They decide which columns the feature projection asks for. A range narrower than the one the model was trained on hands it defaults instead of features and scores without failing — [DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6). `Years` is a range object (`{ "Min": 2008, "Max": 2025 }`), not a list.
 3. **There are two `GIS_WebAPI_Client.conf` files.** The tray application authorizes with its own; the runner authorizes with the one beside its own executable. An exit `3` from a tray-started run is almost always the runner's file, not the one the tray app uses.
 4. **Host flags gate every write.** `AllowUpdateBuildingData` and `AllowUpdateYearBuiltData` are read with no default, so an absent flag is `false` and every write returns `401` however valid the key is.
-5. **Misspelt options are dropped silently.** Deserialization ignores unknown properties, so a typo means the default, not an error. Check casing against `YearBuiltPredictionPipelineOptions.json.template`.
+5. **Misspelt options are dropped silently.** Deserialization ignores unknown properties, so a typo means the default, not an error. Check casing against `YearBuiltPredictionPipelineOptions.json`.
 6. **Only detected buildings are scored.** A building the detector never fired on has no per-year confidence series — the feature the regressor is built around — so it is skipped rather than scored on a blank vector. The pipeline therefore predicts for fewer buildings than the deprecated file-based workflow, which scored every row of its table.
 7. **Started from the tray app, paths behave differently.** The two processes do not share a working directory, so the tray task makes `ScratchDirectory` and `WorkingDirectory` absolute before handing them over, and writes the options it used into the scratch directory as `YearBuiltPredictionPipelineOptions.json`. `ModelPath` is deliberately left relative — the weights sit beside the runner.
 8. **`CleanScratchDirectory` defaults to `true`, and it fires on cancellation but not on failure.** A county that completes has its scratch folder removed — that is what closes the pass 1 / pass 2 gap. A county that **failed** keeps everything, so the retry is cheap. A **cancelled** county is cleaned, because stopping a run is a deliberate act rather than a failure. Set it to `false` for anything you intend to resume or to score in a second pass — the split templates already do.
