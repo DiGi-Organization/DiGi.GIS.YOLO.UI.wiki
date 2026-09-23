@@ -71,8 +71,8 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 | `PythonPath` | `string?` | `null` | Path to `python.exe`. When `null`, automatically discovered from system `PATH`. |
 | `WorkingDirectory` | `string?` | `null` | Execution directory for YOLO scripts. When `null`, resolves to the application base directory. |
 | `Confidence` | `double` | `0.1` | Detection confidence threshold (0.0 to 1.0). |
-| `Years` | `Range<int>?` | `null` | Target orthophoto years, as a range object (`{ "Min": 2008, "Max": 2025 }`) — not a list. When `null`, defaults to `2008..2025`. **Leave it null** unless you know the model was trained on the narrower range. |
-| `Radiuses` | `List<double>?` | `null` | Radii of the radial-ratio feature columns. When `null`, the column list applies its own default. **Leave it null** for the same reason as `Years`. |
+| `Years` | `Range<int>?` | `null` | Target orthophoto years, as a range object (`{ "Min": 2008, "Max": 2025 }`) — not a list. When `null`, defaults to `2008..2025`. The run checks it against the model's trained range before it reads a county: a range **narrower** than the model's is refused (exit code 1), a wider one runs with the surplus years reported as ignored. **Leave it null** (or match the model's range). |
+| `Radiuses` | `List<double>?` | `null` | Radii of the radial-ratio feature columns. When `null`, the column list applies its own default. It is checked against the model the same way as `Years`: a set that omits a radius the model used is refused (exit code 1), one that adds a radius runs with the surplus reported. **Leave it null** for the same reason as `Years`. |
 | `MaxConcurrentRequests` | `int` | `8` | Maximum concurrent image download requests. |
 | `BatchSize` | `int` | `5000` | Chunk size for bulk database update queries. |
 | `ReferenceBatchSize` | `int` | `10000` | Maximum building references requested per feature query (hard-capped at 10 000). |
@@ -92,7 +92,7 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 > **Spelling & Schema Matching:** Deserialization drops unknown or misspelled JSON properties silently. Always refer to `YearBuiltPredictionPipelineOptions.json` to verify exact casing.
 
 > [!CAUTION]
-> **`Years` and `Radiuses` decide which columns the feature projection asks for.** A range narrower than the one the regressor was trained on hands the model type defaults instead of features, and it scores without failing — the predictions are simply worse by an amount nothing measures. Leave both `null` unless you are deliberately matching a retrained model. Tracked as [DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6).
+> **`Years` and `Radiuses` decide which columns the feature projection asks for, and the run checks them against the model before it reads a county.** The predictor states the range and radiuses it was trained on, and the options are compared against that. A projection that omits a feature the model was fitted on is **refused with exit code 1**, naming the columns it would otherwise have defaulted to zero; one that adds features the model does not use is reported as a warning and the surplus is ignored. Leave both `null` unless you are deliberately matching a retrained model. [DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6).
 
 ---
 
@@ -293,7 +293,7 @@ Poland has 18 counties whose territorial area is split into multiple disconnecte
 | Exit Code | Meaning | Remediation |
 |:---:|---|---|
 | **`0`** | **Success** | Pipeline finished all requested stages with no step failures. |
-| **`1`** | **Configuration / Argument Error** | Check that the options file exists, `CountyIds` contains positive integers, and `ScratchDirectory` is non-empty. Verify that IDs were supplied, not territorial codes. |
+| **`1`** | **Configuration / Argument Error** | Check that the options file exists, `CountyIds` contains positive integers, and `ScratchDirectory` is non-empty. Verify that IDs were supplied, not territorial codes. **Or the `Years`/`Radiuses` projection omits features the model was trained on** — the feature-contract refusal, which names the missing columns: widen them to the model's range. |
 | **`2`** | **Preflight Environment Failure** | Python environment check failed. Verify that Python 3.9+, `ultralytics`, and PyTorch are installed in the active environment or specified via `PythonPath`. |
 | **`3`** | **Authorization Key Missing** | `GIS_WebAPI_Client.conf` could not be found or contains an empty `Key` value. |
 | **`4`** | **Pipeline Execution Failure** | One or more steps encountered unhandled errors or server-side rejections — **or the run was refused before scoring.** Read the `[NOTE]` lines first: a county identifier that is in no county row, or a feature group (`detection`, `population`) that carries nothing, each name the run that fixes them. Otherwise check console error output and Serilog logs. |
