@@ -37,7 +37,7 @@ That is not hypothetical. Słupski was scored for 44 492 buildings with **108 of
 | **0** | PowerShell | `CheckBuildingDataColumns.ps1 -CountyId <id> -Group` | seconds |
 | **1** | Tray app → *Update building data* | `General`, `Database`, `Occupancy`, `RadialRatios`, `Statistical` | minutes to hours |
 | **2** | Console app, or tray app → *Predict year built* | one run: export imagery, run the detector, write the 90 detection columns, score, write `year_built_data` and the column | hours — dominated by inference |
-| **3** | Tray app → *Update building data* | `PredictedYearBuilt` only — **skip when step 2 ran with `UpdatePredictedYearBuilt`** | minutes |
+| **3** | Tray app → *Update building data* | `YearBuilt` only — **skip when step 2 ran with `UpdatePredictedYearBuilt`** | minutes |
 
 **Steps 2 and 3 used to be two separate runs**, to make the ordering explicit rather than incidental. They are now one, because the split carried a gap that the explicitness did not pay for: the scoring pass rebuilds its list of buildings from `results.bbrf` **on disk**, never from the detection columns it had just written to `building_data`. A scratch directory cleaned between the two runs therefore skipped the county reporting exactly what a county with no detections at all reports — and only one of those is recoverable. A single run has no *between*, and `CleanScratchDirectory` (default `true`) removes the scratch folder of each county that **completes**, so nothing can grow the same dependency again.
 
@@ -206,9 +206,9 @@ The detections pass runs `ExportImages`/`RunPrediction`/`UpdateDetections` with 
 
 ## 7. Step 3 — re-project the column (usually skip)
 
-Tray application → *Update building data* with **`PredictedYearBuilt` only**. This rebuilds `building_data."Predicted year built"` from the stored `year_built_data` history.
+Tray application → *Update building data* with **`YearBuilt` only**. This rebuilds the three year-built columns from the stored `year_built_data` history: `Predicted year built` (the most frequent prediction when a building carries several), `User year built` (the most frequent entry when several users gave one) and `Calculated year built` (the user entry when one exists, otherwise the predicted year).
 
-It is **redundant** when step 2 ran with `UpdatePredictedYearBuilt: true`, which writes the column from the same merged data. Use it when the column needs re-projecting on its own — after a history correction, or for a county predicted before the column existed.
+It is **redundant for the predicted column** when step 2 ran with `UpdatePredictedYearBuilt: true`, which writes that column from the same merged data. It is the path that (re)projects all three — use it after a history correction, after a user entry, or for a county predicted before the columns existed.
 
 ---
 
@@ -218,11 +218,12 @@ Through `api.digiproject.uk`, **sequentially**, never against a local `.conf` �
 
 | Check | How |
 |---|---|
-| The column exists | `GET gis/buildingdata/columns` — `Predicted year built` is in the catalogue |
+| The columns exist | `GET gis/buildingdata/columns` — `Predicted year built`, `User year built` and `Calculated year built` are all in the catalogue |
 | Features filled | `CheckBuildingDataColumns.ps1 -CountyId <id> -Group` again; the population group full and the detection group no longer wholly default |
 | History written | `GET gis/yearbuiltdata/itemsbyreferences` — each reference carries a `PredictedYearBuilt` stamped with the run timestamp |
 | No stranded rows | reference count in equals stored object count out, none duplicated |
 | Labels preserved | references that carried a `UserYearBuilt` still carry it — the run adds to the history, it does not replace it |
+| Calculated follows the rule | where a building has both, `Calculated year built` equals its `User year built`; otherwise its `Predicted year built` |
 | Idempotent | run step 2 again: same object count, two run stamps, labels intact, column overwritten rather than duplicated |
 
 One stamp per run: `PredictedYearBuilt.Source` is `Prediction_{ticks}` and the stored datum keys on it, so a re-run adds one history entry per county rather than one per building.
