@@ -268,6 +268,29 @@ Scoring one of those four counties measures fit and the write path, **not genera
 
 ---
 
+## 12. Training dataset, label check and detector evaluation
+
+These are used when the detector is retrained ([#12](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/12)), not when a county is scored. All three modes read one options file, `YOLOTrainingDatasetOptions.json`, and only `--dataset` talks to the Web API. The full rules (labels, holdout, duplicates, `Legacy`, the manifest) are in the [README](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI#the-yolo-training-dataset).
+
+| Step | Command | Stop if |
+|---|---|---|
+| 0 | Run the Year Built building-data update for the counties (§4). The labels are the `User year built` column it writes. | — |
+| 1 | `DiGi.GIS.YOLO.UI.ConsoleApp.exe --dataset options.json` with `"CountOnly": true` (the template's default). Post the table on #12. | the counts, the Legacy agreement table or the estimate look wrong |
+| 2 | The same command with `"CountOnly": false` and an **absolute, new or empty** `OutputDirectory`. | exit ≠ 0: read the `[NOTE]` lines. Re-running continues where it stopped. |
+| 3 | `--check-labels options.json` with `ModelPath` set to the current detector. Look at the overlays in `ReportsDirectory/label_check`. | the mean IoU is low: the boxes are shifted or scaled, so raise it on #12 before training |
+| 4 | Train (DiGi.YOLO `Modify.Train`) on `OutputDirectory/conf.yaml`. | — |
+| 5 | `--evaluate-detector options.json` with `WeightsPaths` listing `model.pt` and every candidate. | — the rows go to the gate on #12, with the subset sizes |
+
+Traps:
+
+1. **`OutputDirectory` must be absolute.** It is written into `conf.yaml` as the dataset path. A non-empty folder that is not a dataset this builder started is refused, and so is an existing dataset with `Resume` off.
+2. **The legacy list is required.** Copy `DiGi.GIS.ML/Data/Data_2025.05.27.tsv` into `user files/`. If the list is missing, the build is refused rather than reporting every held-out building as clean.
+3. **`LegacySource = unknown` is not clean.** When a county part's `year_built_data` cannot be read in full, its Test buildings are marked `unknown` and left out of the clean subset, and the run exits `4`.
+4. **The manifest is the journal.** Do not edit `dataset_references.tsv` by hand. When a run is resumed, it deletes the image and label files of any reference the manifest does not name.
+5. **The weights identity is logged.** Every prediction run now logs the SHA-256 of its weights on its start line and in its `[NOTE]` output. Use it to tell which detector wrote a county's detections.
+
+---
+
 ## Related
 
 * [[Using-the-ConsoleApp]] — every option, sample configurations, diagnostics
