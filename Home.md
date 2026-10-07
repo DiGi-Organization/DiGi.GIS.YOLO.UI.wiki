@@ -6,6 +6,7 @@ DiGi.GIS.YOLO.UI provides the headless prediction runner and WebAPI-backed pipel
 
 * **[[Running-a-County]]** — The standing operator recipe: what to run, in what order, and how to tell a county is ready. Start here. Its §12 covers the detector retraining modes (`--dataset`, `--check-labels`, `--evaluate-detector`).
 * **[[Using-the-ConsoleApp]]** — Step-by-step operational guide for `DiGi.GIS.YOLO.UI.ConsoleApp.exe` with sample configurations, execution workflows, and diagnostic exit codes.
+* **[[Training-the-Detector]]** — Training the YOLO building detector: a fresh model from `yolo26x.pt`, or continuing an existing model, with complete `--train` option files, the data to keep so that training can continue later, stop/resume/automatic resume, and the gate.
 
 ## 🖥️ Two run surfaces
 

@@ -278,7 +278,7 @@ These are used when the detector is retrained ([#12](https://github.com/Ziolkows
 | 1 | `DiGi.GIS.YOLO.UI.ConsoleApp.exe --dataset options.json` with `"CountOnly": true` (the template's default). Post the table on #12. | the counts, the Legacy agreement table or the estimate look wrong |
 | 2 | The same command with `"CountOnly": false` and an **absolute, new or empty** `OutputDirectory`. | exit ≠ 0: read the `[NOTE]` lines. Re-running continues where it stopped. |
 | 3 | `--check-labels options.json` with `ModelPath` set to the current detector. Look at the overlays in `ReportsDirectory/label_check`. | the mean IoU is low: the boxes are shifted or scaled, so raise it on #12 before training |
-| 4 | Train (DiGi.YOLO `Modify.Train`) on `OutputDirectory/conf.yaml`. | — |
+| 4 | Train on `OutputDirectory/conf.yaml`, normally with `--train` or the tray task, which also run steps 2, 3 and 5. See [[Training-the-Detector]] for a fresh model or for continuing an existing one. | — |
 | 5 | `--evaluate-detector options.json` with `WeightsPaths` listing `model.pt` and every candidate. | — the rows go to the gate on #12, with the subset sizes |
 
 Traps:
@@ -294,6 +294,7 @@ Traps:
 ## Related
 
 * [[Using-the-ConsoleApp]] — every option, sample configurations, diagnostics
+* [[Training-the-Detector]] — training the detector: fresh or continued, the data to keep, resume and the gate
 * [[Home]] — wiki landing page
 * [Year Built Prediction Pipeline](https://github.com/ZiolkowskiJakub/DiGi.YOLO/wiki/Year-Built-Prediction-Pipeline) — architecture, the two models, checkpoint provenance
 * [Training the Year Built Model](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki/Training-the-Year-Built-Model) — retraining the regressor
