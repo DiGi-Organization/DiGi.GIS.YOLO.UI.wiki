@@ -294,16 +294,17 @@ The run ends with a table such as train9's:
 
 | Weights | Test mAP50-95 | All Test MAE (n 4 956) | Clean MAE (n 179) |
 |---|---:|---:|---:|
-| train8 (`model.pt`) | 0.813 | 0.503 | 2.235 |
+| train8 (then `model.pt`) | 0.813 | 0.503 | 2.235 |
 | train9_continue | 0.930 | 0.338 | 1.883 |
-| train9_fresh | 0.934 | 0.353 | 1.855 |
+| **train9_fresh** (selected; `model.pt` since 2026-10-08) | 0.934 | 0.353 | 1.855 |
 
 - **Rule:** among the candidates that are not worse than the incumbent on Test mAP and on clean MAE, select the one with the lowest **clean MAE**. On a tie, select the fresh candidate, whose provenance is fully known. If no candidate qualifies, keep the incumbent.
 - The *clean* subset is the Test buildings that no model has trained on (Test ∧ ¬`Legacy`). With 179 buildings it resolves differences of about 0.1–0.15 years.
 - **Always compare within one evaluation run:** put every incumbent in `WeightsPaths`. The Test split grows as labels are added, so numbers from different runs are not comparable.
 - **Never replace `model.pt` directly.** The runner never does, and neither should an operator. The Year Built regressor was trained on the incumbent's detections, so a new detector ships **together with** a regressor retrained on its detections: the staged roll-out of [#12](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/12) Part 4 and [Training the Year Built Model](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki/Training-the-Year-Built-Model).
-  - Until then, stage the candidate beside `model.pt` as `model_<RunName>.pt`.
-  - When it ships, keep the old model as `model_<old>.pt`, record the provenance in the DiGi.YOLO README, and re-export the ONNX model.
+  - Until then, keep the candidate in the **training directory** as `model_<RunName>.pt`, not beside the deployed `model.pt`. Only `model.pt` is deployment content.
+  - When it ships, keep the old model as `model_<old>.pt` in the training directory, record the provenance in the DiGi.YOLO README, re-export the ONNX model, and install the detector and the retrained regressor together.
+  - train9 shipped this way on 2026-10-08. The labelled buildings' detections were rewritten with `ReferencesFilePath` (a few hours instead of weeks), the regressor was retrained on them ([DiGi.GIS.ML#13](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/13)), then both were deployed. The every-county rewrite follows in [#23](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/23).
 
 ---
 

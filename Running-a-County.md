@@ -262,9 +262,21 @@ Anything other than `0` means no run finished. The tallies of a cancelled or kil
 
 ## 11. What a good result does and does not mean
 
-The deployed model was trained on 20 241 rows over 172 features from counties `5`, `75125`, `80328` and `104106` — the only ones carrying `year_built_data`. Held out, it scores **0.476 MAE / 1.217 RMSE / R² 0.894**.
+The deployed pair, shipped on 2026-10-08:
 
-Scoring one of those four counties measures fit and the write path, **not generalisation**. Whether the figures transfer beyond four counties is [DiGi.GIS.ML#4](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/4), which also records that the model wins on RMSE and R² but loses on MAE to a ten-line *first detection year* heuristic.
+| | SHA-256 |
+|---|---|
+| Detector `model.pt`: `train9_fresh`, YOLO26x, ultralytics **8.4.165** | `2dd833e438ffcb1352ae7675063c9f0c97ca1c39ce6410a0bfab96e8b3cbdc9a` |
+| Regressor `OrtoBuildingDetectionModel.mlnet` | `2e120f495e830f0917cace33ad21c5c4c7bb0c4e8f1711a363682932b7c0b7fa` |
+
+- **Training data:** the regressor was trained on 25 008 labelled buildings over 217 counties, on `train9_fresh` detections.
+- **Held-out accuracy** (through the deployed path): **0.338 MAE / 1.271 RMSE / R² 0.896** on the random 20 % holdout. The first-detection heuristic on the same detections scores 0.358 / 1.797 / 0.791. On the 179 buildings no model has seen, the regressor scores **1.251 / 2.609 / 0.601**.
+
+**The detector and the regressor are a pair.** Before a county is scored with this regressor, its detection columns must have been written by `train9_fresh`. A run with `RunPrediction`, `UpdateDetections` and `Score` all on does that in one pass. A score-only run over a county whose stored detections are still `train8`'s hands the regressor features it was never fitted on, and nothing refuses it: the coverage guard sees populated columns. The every-county rewrite is [#23](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/23). The detection write replaces each scored building's detection columns ([#21](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/21)), so no `train8` value survives on a building the new detector looked at. A building it never fires on is cleared, but it is not scored, so a predicted year stored by an earlier run stays.
+
+Scoring one of the labelled counties measures fit and the write path, **not generalisation**. Most labelled buildings sit in five counties; the 179 clean buildings over 112 others are the only out-of-sample check, and they are few ([DiGi.GIS.ML#4](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/4)).
+
+**Narrowing a run to a list of buildings.** `ReferencesFilePath` names a `dataset_references.tsv` manifest. Every step is then limited to its buildings within the named `CountyIds`, as for the detection rewrite before a regressor retrain ([#22](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/22)). A manifest that does not read refuses the run (exit `1`). For such a training-side run, set an absolute `ScratchDirectory` in the training directory: a relative one lands in the runner's `bin`.
 
 ---
 
