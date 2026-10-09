@@ -13,11 +13,11 @@ This page is the operator entry point. [[Using-the-ConsoleApp]] is the reference
 
 ## 1. Why there is an order at all
 
-The regressor reads **all 172 of its features from `building_data`** and never from the detections the run has just parsed. Different runs fill different parts of that table, and a feature group that is wholly absent or wholly default is *a run that has not happened* — which the scorer cannot tell apart from a sparse feature. It reads both as the type default and returns an ordinary looking year.
+**Dating is detector-only.** The stored year is no longer predicted by a model: a building is dated by the **first confident detection** — the first year the detector saw it at confidence ≥ 0.5, falling back to the first year it was seen at all — and every prediction is stamped `first-confident-detection@0.5` instead of a model file's SHA-256. The rule reads **the detection group of `building_data`** — the 90 columns this pipeline writes — and never the detections the run has just parsed.
 
-That is not hypothetical. Słupski was scored for 44 492 buildings with **108 of 172 features at zero**, and exited `0`.
+Different runs fill different parts of that table, and a group that is wholly absent or wholly default is *a run that has not happened* — which nothing can tell apart from a sparse county. The retired regressor proved the point the expensive way: Słupski was scored for 44 492 buildings with **108 of 172 features at zero**, and exited `0`.
 
-`Query.UnpopulatedColumnNames` is the guard. A county whose detection or population group is wholly empty is now **refused**, with the run that fills it named in the message; a partially empty group is a warning. It is structural rather than a percentage on purpose — roughly 40 of the 90 detection columns are legitimately near-constant per county, and *which* 40 varies, so a percentage bound would have to be loosened until it stopped detecting anything.
+`Query.UnpopulatedColumnNames` is the guard. A county whose **required** group — the detection group, since the dating reads it alone — is wholly empty is **refused** (exit `4`), with the run that fills it named in the message; a partially empty group is a warning. The other feature groups are still checked and warned about but no longer gate a run: the regressor that needed them is retired. It is structural rather than a percentage on purpose — roughly 40 of the 90 detection columns are legitimately near-constant per county, and *which* 40 varies, so a percentage bound would have to be loosened until it stopped detecting anything.
 
 | Feature group | Columns | Filled by |
 |---|---:|---|
@@ -107,7 +107,9 @@ Fourteen members are deliberately **not** in the dialog. A console run settles t
 | `BatchSize` | Sizes the **write** requests only — it never reaches the detector, so it does nothing at all until a write step is on. |
 | `ReferenceBatchSize` | One sensible value: above the endpoint's 10 000 cap is refused server side, below it is the same work in more requests. |
 
-The first four are one hazard: each of them changes what the regressor is handed, and a value that disagrees with what it was trained on hands the model defaults or an unfamiliar feature distribution rather than the features it expects — the predictions are worse by an amount nothing measures. Two of the four are now caught before any county is read: the run checks `Years` and `Radiuses` against the range and radiuses the model states it was trained on, so a projection that omits a feature the model was fitted on is **refused (exit code 1)** and one that adds features is reported as surplus and ignored ([DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6)). `Confidence` and `ModelPath` are not — they change the *values* the detector writes, not the columns the model reads, and the guard sees only column names, so a wrong threshold or wrong weights still scores without failing. With `UpdateDetections` on, those are stored into `building_data` and read back by every later scoring run, so the mistake outlives the run that made it. Leave `Years` and `Radiuses` `null`, and leave `Confidence` and `ModelPath` at the values the deployed weights were trained against.
+The first four are one hazard: each of them changes what the dating is handed, and a value that disagrees with the predictor's contract drops columns the rule reads — a `Years` window that cuts off a building's first detection dates it late, by an amount nothing measures. Two of the four are now caught before any county is read: the run checks `Years` and `Radiuses` against the range and radiuses the **predictor states it reads** — the first-detection rule states exactly what the options' defaults name (`2008..2025`, the default radiuses) — so a projection that omits a feature it reads is **refused (exit code 1)** and one that adds features is reported as surplus and ignored ([DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6)). `Confidence` and `ModelPath` are not — they change the *values* the detector writes, not the columns the rule reads, and the guard sees only column names, so a wrong threshold or wrong weights still scores without failing. With `UpdateDetections` on, those are stored into `building_data` and read back by every later dating run, so the mistake outlives the run that made it. Leave `Years` and `Radiuses` `null`, and leave `Confidence` and `ModelPath` at the values the deployed weights were trained against.
+
+A tray run — tray application → **Predict year built** — is the same run started for you: the task **forces the six step and write flags on** (`ExportImages`, `RunPrediction`, `Score`, `UpdateDetections`, `UpdateYearBuiltData`, `UpdatePredictedYearBuilt`), fixes `Resume: true`, supplies the county identifiers and an absolute `ScratchDirectory`, and leaves `Years`, `Radiuses`, `Confidence` and `ModelPath` at their defaults; `CleanScratchDirectory` is the one flag it offers as a choice.
 
 One invocation does all six steps: export the imagery, run the detector, write the detection columns, score, write the history and write the column. The committed default already has its final name — put your county identifiers in, then run from the runner's own folder, so relative paths resolve against it:
 
@@ -147,10 +149,10 @@ The off-by-default combined template is not the configuration that populates a c
 }
 ```
 
-`UpdateDetections` writes the 90 detection columns before the scoring step reads all 172 back, inside the same loop — which is why one run works where two used to need an order between them.
+`UpdateDetections` writes the 90 detection columns before the dating step reads them back, inside the same loop — which is why one run works where two used to need an order between them.
 
 > [!CAUTION]
-> **A read-only pass is not the first pass over a new county.** Scoring reads the detection columns from `building_data`, so with `UpdateDetections: false` on a county that has never had them written, `Score` is refused with exit code `4` and both missing groups named. That is the guard working, not a misconfiguration. The first run over a county writes the detections; a dry run — every write flag `false` — is only meaningful afterwards.
+> **A read-only pass is not the first pass over a new county.** Dating reads the detection columns from `building_data`, so with `UpdateDetections: false` on a county that has never had them written, `Score` is refused with exit code `4` and the missing detection group named with its remedy. That is the guard working, not a misconfiguration. The first run over a county writes the detections; a dry run — every write flag `false` — is only meaningful afterwards.
 
 What lands on disk while the run is working, per county identifier:
 
@@ -193,7 +195,7 @@ The two-pass templates are still committed and still work. Use them for a detect
 .\DiGi.GIS.YOLO.UI.ConsoleApp.exe "YearBuiltPredictionPipelineOptions.Score.json"
 ```
 
-The detections pass runs `ExportImages`/`RunPrediction`/`UpdateDetections` with `Score` off, so it needs no regressor at all. The scoring pass runs with `ExportImages`/`RunPrediction` off, reading `results.bbrf` straight off disk — minutes rather than hours.
+The detections pass runs `ExportImages`/`RunPrediction`/`UpdateDetections` with `Score` off, so it never reaches the dating step and needs no model of any kind. The scoring pass runs with `ExportImages`/`RunPrediction` off, reading `results.bbrf` straight off disk — minutes rather than hours.
 
 > [!IMPORTANT]
 > **The scoring pass depends on the detections pass's scratch directory still being there.** If it is not, the county is refused with exit code `4` naming the path that was looked for. It is no longer reported as a county with no detections, which is what made this gap invisible in the first place.
@@ -221,6 +223,7 @@ Through `api.digiproject.uk`, **sequentially**, never against a local `.conf` �
 | The columns exist | `GET gis/buildingdata/columns` — `Predicted year built`, `User year built` and `Calculated year built` are all in the catalogue |
 | Features filled | `CheckBuildingDataColumns.ps1 -CountyId <id> -Group` again; the population group full and the detection group no longer wholly default |
 | History written | `GET gis/yearbuiltdata/itemsbyreferences` — each reference carries a `PredictedYearBuilt` stamped with the run timestamp |
+| Predictor identity | the run log carries `Model SHA-256: 2dd833e4…` for the weights and `Year built predictor: first-confident-detection@0.5` for the dating rule |
 | No stranded rows | reference count in equals stored object count out, none duplicated |
 | Labels preserved | references that carried a `UserYearBuilt` still carry it — the run adds to the history, it does not replace it |
 | Calculated follows the rule | where a building has both, `Calculated year built` equals its `User year built`; otherwise its `Predicted year built` |
@@ -235,8 +238,8 @@ One stamp per run: `PredictedYearBuilt.Source` is `Prediction_{ticks}` and the s
 | Code | Meaning | First thing to check |
 |---:|---|---|
 | `0` | Succeeded | — |
-| `1` | Configuration | Options file found? `CountyIds` positive? `ScratchDirectory` non-empty? **Identifiers, not codes?** Or a `Years`/`Radiuses` projection narrower than the model's trained range (feature-contract refusal)? |
-| `2` | Environment preflight | Python 3.9+ with `ultralytics` and `torch`, the detector weights `ModelPath` resolves to, or the `.mlnet` model beside the runner. All three are checked before a single image is exported |
+| `1` | Configuration | Options file found? `CountyIds` positive? `ScratchDirectory` non-empty? **Identifiers, not codes?** Or a `Years`/`Radiuses` projection narrower than the predictor's contract (feature-contract refusal)? |
+| `2` | Environment preflight | Python 3.9+ with `ultralytics` and `torch`, or the detector weights `ModelPath` resolves to. Both are checked before a single image is exported; the dating rule needs no model file |
 | `3` | Authorization | `GIS_WebAPI_Client.conf` **beside the runner** — see §10 |
 | `4` | Pipeline failure | Read the `[NOTE]` lines: an unresolvable county, or a refused feature group naming the run that fills it |
 | `5` | Cancelled | `Ctrl+C`. Written rows stay committed. Cancelling is not a failure, so the county in progress is still cleaned unless `CleanScratchDirectory: false` |
@@ -248,11 +251,11 @@ Anything other than `0` means no run finished. The tallies of a cancelled or kil
 ## 10. Traps
 
 1. **County identifiers, never four-character codes.** `2212` is a code; słupski is the two rows `73482` and `73485`. Eighteen counties have disconnected territory and BDOT10k stores each part as its own row, so a multi-part county needs **every part listed** in `CountyIds`. `Query.UnknownCountyIds` refuses a code up front and prints the identifiers it maps to — before this guard existed, a run scoped to `2212` exported nothing, wrote nothing and exited `0`.
-2. **Leave `Years` and `Radiuses` `null`.** They decide which columns the feature projection asks for. The run now checks them against the range and radiuses the model states it was trained on and **refuses a narrower projection before it reads a county** (exit code 1, naming the missing columns); a wider one runs with the surplus reported — [DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6). `Years` is a range object (`{ "Min": 2008, "Max": 2025 }`), not a list.
+2. **Leave `Years` and `Radiuses` `null`.** They decide which columns the projection asks for. The run now checks them against the range and radiuses the predictor states it reads — the first-detection rule states the same defaults (`2008..2025`, the default radiuses) — and **refuses a narrower projection before it reads a county** (exit code 1, naming the missing columns); a wider one runs with the surplus reported — [DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6). `Years` is a range object (`{ "Min": 2008, "Max": 2025 }`), not a list.
 3. **There are two `GIS_WebAPI_Client.conf` files.** The tray application authorizes with its own; the runner authorizes with the one beside its own executable. An exit `3` from a tray-started run is almost always the runner's file, not the one the tray app uses.
 4. **Host flags gate every write.** `AllowUpdateBuildingData` and `AllowUpdateYearBuiltData` are read with no default, so an absent flag is `false` and every write returns `401` however valid the key is.
 5. **Misspelt options are dropped silently.** Deserialization ignores unknown properties, so a typo means the default, not an error. Check casing against `YearBuiltPredictionPipelineOptions.json`.
-6. **Only detected buildings are scored.** A building the detector never fired on has no per-year confidence series — the feature the regressor is built around — so it is skipped rather than scored on a blank vector. The pipeline therefore predicts for fewer buildings than the deprecated file-based workflow, which scored every row of its table.
+6. **Only detected buildings are dated.** A building the detector never fired on has no detection series — the rule's only input — so it is skipped rather than dated on a blank vector, and its stored `Predicted year built` is **cleared** rather than left stale ([#28](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/28)): a building this run exported and the detector never fired on loses the year an earlier run stored for it, while its user entry is never touched. A building with no stored imagery was never exported, so it is neither dated nor cleared. The pipeline therefore predicts for fewer buildings than the deprecated file-based workflow, which scored every row of its table.
 7. **Started from the tray app, paths behave differently — and a relative scratch path lands inside the deployment.** The two processes do not share a working directory, so the tray task makes `ScratchDirectory` and `WorkingDirectory` absolute before handing them over, and writes the options it used into the scratch directory as `YearBuiltPredictionPipelineOptions.json`. It resolves them **against the tray application's own folder**, which on a deployed host is the deployment directory itself — so a bare `scratch` exports tens of thousands of images into the installed application, and into whatever backs it up or syncs it. **Type an absolute path on a local disk.** `ModelPath` is deliberately left relative and is resolved against the *runner* instead, so the weights are found beside it in both a checkout and a deployment.
 8. **`CleanScratchDirectory` defaults to `true`, and it fires on cancellation but not on failure.** A county that completes has its scratch folder removed — that is what closes the pass 1 / pass 2 gap. A county that **failed** keeps everything, so the retry is cheap. A **cancelled** county is cleaned, because stopping a run is a deliberate act rather than a failure. Set it to `false` for anything you intend to resume or to score in a second pass — the split templates already do.
 9. **Stopping the tray task kills the run.** The whole process tree goes, detector included, so a batch being written may be half written. Every step is idempotent and a stopped run is re-runnable, but its tallies are not a record of what was stored.
@@ -262,17 +265,19 @@ Anything other than `0` means no run finished. The tallies of a cancelled or kil
 
 ## 11. What a good result does and does not mean
 
-The deployed pair, shipped on 2026-10-08:
+The deployed identity, shipped on 2026-10-08:
 
-| | SHA-256 |
+| | Identity |
 |---|---|
-| Detector `model.pt`: `train9_fresh`, YOLO26x, ultralytics **8.4.165** | `2dd833e438ffcb1352ae7675063c9f0c97ca1c39ce6410a0bfab96e8b3cbdc9a` |
-| Regressor `OrtoBuildingDetectionModel.mlnet` | `2e120f495e830f0917cace33ad21c5c4c7bb0c4e8f1711a363682932b7c0b7fa` |
+| Detector `model.pt`: `train9_fresh`, YOLO26x, ultralytics **8.4.165** | SHA-256 `2dd833e438ffcb1352ae7675063c9f0c97ca1c39ce6410a0bfab96e8b3cbdc9a` |
+| Dating rule, stamped on every stored prediction | `first-confident-detection@0.5` |
 
-- **Training data:** the regressor was trained on 25 008 labelled buildings over 217 counties, on `train9_fresh` detections.
-- **Held-out accuracy** (through the deployed path): **0.338 MAE / 1.271 RMSE / R² 0.896** on the random 20 % holdout. The first-detection heuristic on the same detections scores 0.358 / 1.797 / 0.791. On the 179 buildings no model has seen, the regressor scores **1.251 / 2.609 / 0.601**.
+The detector still ships with `OrtoBuildingDetectionModel.mlnet` (`2e120f495e830f0917cace33ad21c5c4c7bb0c4e8f1711a363682932b7c0b7fa`) beside the runner, but the regressor is **retired from production**: scored on counties it was not trained on, every retrained regressor came out years too late, while the first-detection rule matched those counties' labels with MAE 0.15 ([DiGi.GIS.ML#15](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/15)). It stays as the evaluation baseline every new model must beat.
 
-**The detector and the regressor are a pair.** Before a county is scored with this regressor, its detection columns must have been written by `train9_fresh`. A run with `RunPrediction`, `UpdateDetections` and `Score` all on does that in one pass. A score-only run over a county whose stored detections are still `train8`'s hands the regressor features it was never fitted on, and nothing refuses it: the coverage guard sees populated columns. The every-county rewrite is [#23](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/23). The detection write replaces each scored building's detection columns ([#21](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/21)), so no `train8` value survives on a building the new detector looked at. A building it never fires on is cleared, but it is not scored, so a predicted year stored by an earlier run stays.
+- **The parked regressor's training data:** 25 008 labelled buildings over 217 counties, on `train9_fresh` detections.
+- **Its held-out accuracy** (through the deployed path): **0.338 MAE / 1.271 RMSE / R² 0.896** on the random 20 % holdout, against the first-detection rule's 0.358 / 1.797 / 0.791 on the same detections. On the 179 buildings no model has seen, the regressor scores **1.251 / 2.609 / 0.601**.
+
+**The detections are still what the dating reads.** The rule works off a building's stored detection columns, so before a county is dated its detections must have been written by `train9_fresh`. A run with `RunPrediction`, `UpdateDetections` and `Score` all on does that in one pass. A score-only run over a county whose stored detections are still `train8`'s dates buildings from an old detector's series, and nothing refuses it: the coverage guard sees populated columns. The every-county rewrite is [#23](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/23). The detection write replaces each scored building's detection columns ([#21](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/21)), so no `train8` value survives on a building the new detector looked at. A building this run exported that the detector never fires on has its stored `Predicted year built` **cleared** — never left stale — and its user entry is untouched ([#28](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/28)); a building with no stored imagery was never exported and is never cleared.
 
 Scoring one of the labelled counties measures fit and the write path, **not generalisation**. Most labelled buildings sit in five counties; the 179 clean buildings over 112 others are the only out-of-sample check, and they are few ([DiGi.GIS.ML#4](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/4)).
 
