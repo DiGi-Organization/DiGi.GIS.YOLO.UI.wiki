@@ -20,14 +20,14 @@ The Year Built prediction pipeline performs an unattended, end-to-end execution 
 
 ```
 building_2d + orto_datas -> YOLO detections -> building_data
-                         -> ML feature table -> predicted year
+                         -> per-year detection columns -> dating rule
                          -> year_built_data + building_data."Predicted year built"
 ```
 
 1. **Orthophoto Export:** Retrieves building-level imagery crops from `orto_datas` across the target year range.
 2. **YOLO Detection:** Runs the frozen YOLO model via Python runner to detect building bounding boxes and confidences per year.
 3. **Detection Persistence:** Translates bounding box results into per-year detection columns in `building_data`.
-4. **ML Feature Scoring:** Queries the building feature table and evaluates the ML.NET regressor model (`OrtoBuildingDetectionModel.mlnet`) to infer the construction year.
+4. **Detector-only Dating:** Dates each building from its stored per-year detection columns — the first year the detector saw it at confidence ≥ 0.5, falling back to the first year it was seen at all — stamped `first-confident-detection@0.5`.
 5. **Dual Persistence:** Stores the inferred year into historical records in `year_built_data` and updates the current `"Predicted year built"` column in `building_data`.
 
 > [!NOTE]

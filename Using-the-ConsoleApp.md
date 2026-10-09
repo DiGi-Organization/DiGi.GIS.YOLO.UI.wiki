@@ -1,9 +1,9 @@
 # Using DiGi.GIS.YOLO.UI.ConsoleApp
 
-The `DiGi.GIS.YOLO.UI.ConsoleApp` is the headless prediction runner and WebAPI-backed pipeline orchestrator for Year Built prediction. It runs unattended, fetching orthophoto imagery from `api.digiproject.uk`, executing YOLO object detection, querying building features, evaluating an ML.NET regressor, and persisting the predicted construction year back to PostgreSQL.
+The `DiGi.GIS.YOLO.UI.ConsoleApp` is the headless prediction runner and WebAPI-backed pipeline orchestrator for Year Built prediction. It runs unattended, fetching orthophoto imagery from `api.digiproject.uk`, executing YOLO object detection, reading the stored per-year detection columns, and persisting the predicted construction year back to PostgreSQL.
 
 > [!TIP]
-> This page is the **reference** for every option, sample and exit code. For the standing order — which runs must fill which features, in what sequence, before this runner can score a county at all — read **[[Running-a-County]]** first.
+> This page is the **reference** for every option, sample and exit code. For the standing order — which runs must fill which features, in what sequence, before this runner can date a county at all — read **[[Running-a-County]]** first.
 
 ---
 
@@ -16,7 +16,7 @@ Step 1: Export Images          -> Downloads building-level orthophoto crops into
 Step 2: Run YOLO Inference     -> Detects building bounding boxes per year into results.bbrf
 Step 3: Parse Detections       -> Extracts per-year detection confidences
 Step 4: Update Building Detections -> Bulk-writes detection columns to building_data (optional)
-Step 5: ML.NET Regressor Scoring   -> Evaluates construction year for detected buildings
+Step 5: Detector-only Dating       -> Dates detected buildings by first confident detection
 Step 6: Update Predictions         -> Writes to year_built_data and building_data (optional)
 Cleanup: Remove scratch/<countyId>  -> Only if the county had no failed step, and CleanScratchDirectory is true
 ```
@@ -35,13 +35,13 @@ Each step is governed by its own boolean flag in the configuration file. This al
 | **.NET Runtime** | .NET 10 Runtime | Required to run `DiGi.GIS.YOLO.UI.ConsoleApp.exe`. |
 | **Python** | Python 3.9+ with `ultralytics` & `torch` | A CUDA-enabled GPU build is strongly recommended — inference runs at **75–90 images/second** on GPU vs ~5 images/second on CPU. |
 | **YOLO Weights** | `model.pt` | Place under `user files/YOLO/models/model.pt`. Copied to `bin/YOLO/models/model.pt` during build. |
-| **ML.NET Model** | `OrtoBuildingDetectionModel.mlnet` | Bundled in `bin/` next to the executable. |
+| **ML.NET Model** | `OrtoBuildingDetectionModel.mlnet` | Shipped beside the executable but retired from production — the dating rule needs no model file. |
 | **Client API Key** | `user files/GIS_WebAPI_Client.conf` | Contains `Key="<secret>"`. Required for write operations. |
 
 > [!TIP]
 > The runner automatically executes an environment preflight check (`DiGi.YOLO.Query.YOLOEnvironmentResult`) before downloading any imagery. If Python, `ultralytics`, or PyTorch is missing or misconfigured, the process exits within seconds with exit code `2`, avoiding unnecessary image exports.
 >
-> The **weights** are preflighted alongside the interpreter, resolved exactly as the county loop resolves them, and a path that resolves to nothing is refused with exit code `2` — the environment code, alongside the interpreter and the `.mlnet` model — before the export rather than after it. That check was added because it was missing: `YOLOEnvironmentResult` probes only a model it was actually given, so a `ModelPath` of `null` passed the preflight silently and then failed on the first county — after that county's imagery had already been exported.
+> The **weights** are preflighted alongside the interpreter, resolved exactly as the county loop resolves them, and a path that resolves to nothing is refused with exit code `2` — the environment code, alongside the interpreter — before the export rather than after it. That check was added because it was missing: `YOLOEnvironmentResult` probes only a model it was actually given, so a `ModelPath` of `null` passed the preflight silently and then failed on the first county — after that county's imagery had already been exported.
 
 ### Server-Side Requirements (Write Operations)
 
@@ -71,8 +71,8 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 | `PythonPath` | `string?` | `null` | Path to `python.exe`. When `null`, automatically discovered from system `PATH`. |
 | `WorkingDirectory` | `string?` | `null` | Execution directory for YOLO scripts. When `null`, resolves to the application base directory. |
 | `Confidence` | `double` | `0.1` | Detection confidence threshold (0.0 to 1.0). |
-| `Years` | `Range<int>?` | `null` | Target orthophoto years, as a range object (`{ "Min": 2008, "Max": 2025 }`) — not a list. When `null`, defaults to `2008..2025`. The run checks it against the model's trained range before it reads a county: a range **narrower** than the model's is refused (exit code 1), a wider one runs with the surplus years reported as ignored. **Leave it null** (or match the model's range). |
-| `Radiuses` | `List<double>?` | `null` | Radii of the radial-ratio feature columns. When `null`, the column list applies its own default. It is checked against the model the same way as `Years`: a set that omits a radius the model used is refused (exit code 1), one that adds a radius runs with the surplus reported. **Leave it null** for the same reason as `Years`. |
+| `Years` | `Range<int>?` | `null` | Target orthophoto years, as a range object (`{ "Min": 2008, "Max": 2025 }`) — not a list. When `null`, defaults to `2008..2025`. The run checks it against the range the predictor states it reads before it reads a county — the first-detection rule states exactly that default — and a range **narrower** than it is refused (exit code 1), a wider one runs with the surplus years reported as ignored. **Leave it null** (or match the stated range). |
+| `Radiuses` | `List<double>?` | `null` | Radii of the radial-ratio feature columns. When `null`, the column list applies its own default. It is checked against the predictor the same way as `Years`: a set that omits a radius it reads is refused (exit code 1), one that adds a radius runs with the surplus reported. **Leave it null** for the same reason as `Years`. |
 | `MaxConcurrentRequests` | `int` | `8` | Maximum concurrent image download requests. |
 | `BatchSize` | `int` | `5000` | Chunk size for bulk database update queries. |
 | `ReferenceBatchSize` | `int` | `10000` | Maximum building references requested per feature query (hard-capped at 10 000). |
@@ -80,7 +80,7 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 | `CleanScratchDirectory` | `bool` | `true` | Deletes `<ScratchDirectory>/<CountyId>/` once the run has finished with that county — **only if that county recorded no failed step**. A failed county keeps its imagery and detections so a re-run is cheap; a cancelled one is cleaned. Set `false` for the split detections-then-score workflow, whose second run reads `results.bbrf` off disk, and for any run you intend to resume. |
 | `ExportImages` | `bool` | `true` | **Step 1:** Download and extract building orthophoto crops. |
 | `RunPrediction` | `bool` | `true` | **Step 2:** Run YOLO inference over exported images to create `results.bbrf`. |
-| `Score` | `bool` | `true` | **Step 5:** Query feature columns and run the ML.NET regressor. |
+| `Score` | `bool` | `true` | **Step 5:** Date buildings from their stored detection columns (first-confident-detection rule). |
 | `UpdateDetections` | `bool` | `false` | **Step 4:** Write 90 detection columns to `building_data`. |
 | `UpdateYearBuiltData` | `bool` | `false` | **Step 6a:** Write timestamped prediction history to `year_built_data`. |
 | `UpdatePredictedYearBuilt` | `bool` | `false` | **Step 6b:** Update the latest year in `building_data."Predicted year built"`. |
@@ -92,7 +92,7 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 > **Spelling & Schema Matching:** Deserialization drops unknown or misspelled JSON properties silently. Always refer to `YearBuiltPredictionPipelineOptions.json` to verify exact casing.
 
 > [!CAUTION]
-> **`Years` and `Radiuses` decide which columns the feature projection asks for, and the run checks them against the model before it reads a county.** The predictor states the range and radiuses it was trained on, and the options are compared against that. A projection that omits a feature the model was fitted on is **refused with exit code 1**, naming the columns it would otherwise have defaulted to zero; one that adds features the model does not use is reported as a warning and the surplus is ignored. Leave both `null` unless you are deliberately matching a retrained model. [DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6).
+> **`Years` and `Radiuses` decide which columns the projection asks for, and the run checks them against the predictor before it reads a county.** The predictor states the range and radiuses it reads — the first-detection rule states exactly the options' defaults (`2008..2025`, the default radiuses) — and the options are compared against that. A projection that omits a feature the predictor reads is **refused with exit code 1**, naming the columns it would otherwise have defaulted to zero; one that adds features it does not read is reported as a warning and the surplus is ignored. Leave both `null` unless you are deliberately matching a predictor's stated contract. [DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6).
 
 ---
 
@@ -137,11 +137,11 @@ Key="your-authorization-key"
 ### Step 3: Write the Detections, Then Dry-Run
 
 > [!CAUTION]
-> **A read-only dry run is not the first pass.** Scoring reads all 172 features from `building_data`, including the 90 detection columns this pipeline writes itself. On a county whose detections have never been written, a run with `Score: true` is **refused with exit code `4`**, naming the missing feature groups — that is the guard working, not a misconfiguration.
+> **A read-only dry run is not the first pass.** Dating reads the 90 detection columns from `building_data` that this pipeline writes itself. On a county whose detections have never been written, a run with `Score: true` is **refused with exit code `4`**, naming the missing detection group and the run that fills it — that is the guard working, not a misconfiguration.
 >
 > So the first pass over a new county writes the detections (`UpdateDetections: true`, `Score: false`), and the dry run comes second. The full order, including the *Update building data* runs that fill the other 82 features, is in **[[Running-a-County]]**.
 
-Once the detections are stored, run with the remaining write flags disabled to verify feature coverage and ML scoring without touching `year_built_data` or the `Predicted year built` column:
+Once the detections are stored, run with the remaining write flags disabled to verify feature coverage and dating without touching `year_built_data` or the `Predicted year built` column:
 
 ```powershell
 .\DiGi.GIS.YOLO.UI.ConsoleApp.exe dry_run_options.json
@@ -293,10 +293,10 @@ Poland has 18 counties whose territorial area is split into multiple disconnecte
 | Exit Code | Meaning | Remediation |
 |:---:|---|---|
 | **`0`** | **Success** | Pipeline finished all requested stages with no step failures. |
-| **`1`** | **Configuration / Argument Error** | Check that the options file exists, `CountyIds` contains positive integers, and `ScratchDirectory` is non-empty. Verify that IDs were supplied, not territorial codes. **Or the `Years`/`Radiuses` projection omits features the model was trained on** — the feature-contract refusal, which names the missing columns: widen them to the model's range. |
+| **`1`** | **Configuration / Argument Error** | Check that the options file exists, `CountyIds` contains positive integers, and `ScratchDirectory` is non-empty. Verify that IDs were supplied, not territorial codes. **Or the `Years`/`Radiuses` projection omits features the predictor reads** — the feature-contract refusal, which names the missing columns: widen them to the stated range. |
 | **`2`** | **Preflight Environment Failure** | Python environment check failed. Verify that Python 3.9+, `ultralytics`, and PyTorch are installed in the active environment or specified via `PythonPath`. |
 | **`3`** | **Authorization Key Missing** | `GIS_WebAPI_Client.conf` could not be found or contains an empty `Key` value. |
-| **`4`** | **Pipeline Execution Failure** | One or more steps encountered unhandled errors or server-side rejections — **or the run was refused before scoring.** Read the `[NOTE]` lines first: a county identifier that is in no county row, or a feature group (`detection`, `population`) that carries nothing, each name the run that fixes them. Otherwise check console error output and Serilog logs. |
+| **`4`** | **Pipeline Execution Failure** | One or more steps encountered unhandled errors or server-side rejections — **or the run was refused before scoring.** Read the `[NOTE]` lines first: a county identifier that is in no county row, or the detection group that carries nothing, each name the run that fixes them. Otherwise check console error output and Serilog logs. |
 | **`5`** | **Cancelled** | Execution cancelled by the user via `Ctrl+C`. Written rows stay committed. Cancelling is not a failure, so the county in progress is still cleaned unless `CleanScratchDirectory: false` — set it before starting a run you expect to interrupt. |
 
 ---
@@ -305,8 +305,8 @@ Poland has 18 counties whose territorial area is split into multiple disconnecte
 
 1. **County IDs vs Territorial Codes:**
    Never use territorial codes (e.g. `"2212"`, `"1465"`). A county code is not a primary key. `Query.UnknownCountyIds` validates every ID against stored county rows before running. If a code is detected, it terminates the run immediately and logs the exact database identifiers required.
-2. **Only Detected Buildings are Scored:**
-   If the YOLO detector does not detect a building across any orthophoto year, that building has no confidence series feature vector. It is intentionally skipped during ML.NET scoring rather than scored against an invalid blank vector.
+2. **Only Detected Buildings are Dated:**
+   If the YOLO detector does not detect a building across any orthophoto year, that building has no detection series — the dating rule's only input. It is intentionally skipped rather than dated on an invalid blank vector, and a `Predicted year built` an earlier run stored for it is **cleared** rather than left stale ([#28](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/28)). Its user entry is untouched, and a building with no stored imagery was never exported, so it is neither dated nor cleared.
 3. **Orthophoto Year Coverage is Variable:**
    Different counties have different available imagery years in Geoportal. Years with no coverage return zero images and are safely bypassed.
 4. **Graceful Cancellation (`Ctrl+C`):**
@@ -320,5 +320,5 @@ Poland has 18 counties whose territorial area is split into multiple disconnecte
 
 * [[Running-a-County]] — The standing operator recipe: run order, readiness check, verification
 * [[Home]] — Wiki landing page
-* [DiGi.GIS.ML: Year-Built-Prediction](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki/Year-Built-Prediction) — Machine learning regressor training & metrics
+* [DiGi.GIS.ML: Year-Built-Prediction](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki/Year-Built-Prediction) — The dating rule, the stored-year contract and the parked regressor's metrics
 * [DiGi.YOLO: Running Scripts Manually](https://github.com/ZiolkowskiJakub/DiGi.YOLO/wiki/Running-Scripts-Manually) — Standalone YOLO detection script usage
