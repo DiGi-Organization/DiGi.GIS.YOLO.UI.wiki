@@ -92,7 +92,7 @@ The pipeline is configured via a JSON options file (by default `YearBuiltPredict
 > **Spelling & Schema Matching:** Deserialization drops unknown or misspelled JSON properties silently. Always refer to `YearBuiltPredictionPipelineOptions.json` to verify exact casing.
 
 > [!CAUTION]
-> **`Years` and `Radiuses` decide which columns the projection asks for, and the run checks them against the predictor before it reads a county.** The predictor states the range and radiuses it reads — the first-detection rule states exactly the options' defaults (`2008..2025`, the default radiuses) — and the options are compared against that. A projection that omits a feature the predictor reads is **refused with exit code 1**, naming the columns it would otherwise have defaulted to zero; one that adds features it does not read is reported as a warning and the surplus is ignored. Leave both `null` unless you are deliberately matching a predictor's stated contract. [DiGi.GIS.ML#6](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/6).
+> **`Years` and `Radiuses` decide which columns the projection asks for, and the run checks them against the predictor before it reads a county.** The predictor states the range and radiuses it reads — the first-detection rule states exactly the options' defaults (`2008..2025`, the default radiuses) — and the options are compared against that. A projection that omits a feature the predictor reads is **refused with exit code 1**, naming the columns it would otherwise have defaulted to zero; one that adds features it does not read is reported as a warning and the surplus is ignored. Leave both `null` unless you are deliberately matching a predictor's stated contract. [DiGi.GIS.ML#6](https://github.com/DiGi-Organization/DiGi.GIS.ML/issues/6).
 
 ---
 
@@ -306,7 +306,7 @@ Poland has 18 counties whose territorial area is split into multiple disconnecte
 1. **County IDs vs Territorial Codes:**
    Never use territorial codes (e.g. `"2212"`, `"1465"`). A county code is not a primary key. `Query.UnknownCountyIds` validates every ID against stored county rows before running. If a code is detected, it terminates the run immediately and logs the exact database identifiers required.
 2. **Only Detected Buildings are Dated:**
-   If the YOLO detector does not detect a building across any orthophoto year, that building has no detection series — the dating rule's only input. It is intentionally skipped rather than dated on an invalid blank vector, and a `Predicted year built` an earlier run stored for it is **cleared** rather than left stale ([#28](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/28)). Its user entry is untouched, and a building with no stored imagery was never exported, so it is neither dated nor cleared.
+   If the YOLO detector does not detect a building across any orthophoto year, that building has no detection series — the dating rule's only input. It is intentionally skipped rather than dated on an invalid blank vector, and a `Predicted year built` an earlier run stored for it is **cleared** rather than left stale ([#28](https://github.com/DiGi-Organization/DiGi.GIS.YOLO.UI/issues/28)). Its user entry is untouched, and a building with no stored imagery was never exported, so it is neither dated nor cleared.
 3. **Orthophoto Year Coverage is Variable:**
    Different counties have different available imagery years in Geoportal. Years with no coverage return zero images and are safely bypassed.
 4. **Graceful Cancellation (`Ctrl+C`):**
@@ -320,5 +320,5 @@ Poland has 18 counties whose territorial area is split into multiple disconnecte
 
 * [[Running-a-County]] — The standing operator recipe: run order, readiness check, verification
 * [[Home]] — Wiki landing page
-* [DiGi.GIS.ML: Year-Built-Prediction](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki/Year-Built-Prediction) — The dating rule, the stored-year contract and the parked regressor's metrics
-* [DiGi.YOLO: Running Scripts Manually](https://github.com/ZiolkowskiJakub/DiGi.YOLO/wiki/Running-Scripts-Manually) — Standalone YOLO detection script usage
+* [DiGi.GIS.ML: Year-Built-Prediction](https://github.com/DiGi-Organization/DiGi.GIS.ML/wiki/Year-Built-Prediction) — The dating rule, the stored-year contract and the parked regressor's metrics
+* [DiGi.YOLO: Running Scripts Manually](https://github.com/DiGi-Organization/DiGi.YOLO/wiki/Running-Scripts-Manually) — Standalone YOLO detection script usage

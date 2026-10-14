@@ -2,7 +2,7 @@
 
 How to train the YOLO building detector that *Predict year built* scores imagery with, in two ways: a **fresh model** from the pretrained `yolo26x.pt`, or by **continuing training** from an existing model such as the deployed `model.pt`. The page covers what each needs, complete option files you can copy, how a run is supervised and recovered, and what to keep so that the model can be trained again later.
 
-The procedure was established by [#12](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/12) (train9, October 2026). The numbers on this page were measured there.
+The procedure was established by [#12](https://github.com/DiGi-Organization/DiGi.GIS.YOLO.UI/issues/12) (train9, October 2026). The numbers on this page were measured there.
 
 ---
 
@@ -31,7 +31,7 @@ One run is `DiGi.GIS.YOLO.UI.ConsoleApp --train <options file>`, which runs up t
 | 5 | `Evaluate` | First-detection-year MAE / RMSE / exact share of every gate weights file and the new weights, on the full Test set and its clean subset. | 10–15 min |
 
 You can start it two ways:
-- **The tray task** *Train YOLO detector* in `DiGi.GIS.PostgreSQL.UI` (recommended for real runs). It fills in and checks the options, supervises the run, and offers to resume an interrupted one. See the tray wiki page [YOLO detector training](https://github.com/ZiolkowskiJakub/DiGi.GIS.PostgreSQL.UI/wiki/YOLO-detector-training).
+- **The tray task** *Train YOLO detector* in `DiGi.GIS.PostgreSQL.UI` (recommended for real runs). It fills in and checks the options, supervises the run, and offers to resume an interrupted one. See the tray wiki page [YOLO detector training](https://github.com/DiGi-Organization/DiGi.GIS.PostgreSQL.UI/wiki/YOLO-detector-training).
 - **By hand,** with an options file (this page's samples). Every option is available, for diagnostics and recovery.
 
 The dataset rules (labels, the positive/negative images, the box, duplicates, the split and the `Legacy` flag) are in [[Running-a-County]] §12 and the repository README, section *The YOLO training dataset*.
@@ -301,10 +301,10 @@ The run ends with a table such as train9's:
 - **Rule:** among the candidates that are not worse than the incumbent on Test mAP and on clean MAE, select the one with the lowest **clean MAE**. On a tie, select the fresh candidate, whose provenance is fully known. If no candidate qualifies, keep the incumbent.
 - The *clean* subset is the Test buildings that no model has trained on (Test ∧ ¬`Legacy`). With 179 buildings it resolves differences of about 0.1–0.15 years.
 - **Always compare within one evaluation run:** put every incumbent in `WeightsPaths`. The Test split grows as labels are added, so numbers from different runs are not comparable.
-- **Never replace `model.pt` directly.** The runner never does, and neither should an operator. Dating reads the detection columns stored in `building_data`, so new weights only change how buildings are dated once their counties have been rewritten with the new detections — the every-county rewrite of [#23](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/23) — and until then a score-only run would date buildings from the old detector's series while the deployed weights claim to be the new one. A detector therefore ships **together with** the rewrite of its counties' detections: the staged roll-out of [#12](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/12) Part 4 paired the weights with rewritten detections (and a retrained regressor, now the parked evaluation baseline), see [Training the Year Built Model](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/wiki/Training-the-Year-Built-Model).
+- **Never replace `model.pt` directly.** The runner never does, and neither should an operator. Dating reads the detection columns stored in `building_data`, so new weights only change how buildings are dated once their counties have been rewritten with the new detections — the every-county rewrite of [#23](https://github.com/DiGi-Organization/DiGi.GIS.YOLO.UI/issues/23) — and until then a score-only run would date buildings from the old detector's series while the deployed weights claim to be the new one. A detector therefore ships **together with** the rewrite of its counties' detections: the staged roll-out of [#12](https://github.com/DiGi-Organization/DiGi.GIS.YOLO.UI/issues/12) Part 4 paired the weights with rewritten detections (and a retrained regressor, now the parked evaluation baseline), see [Training the Year Built Model](https://github.com/DiGi-Organization/DiGi.GIS.ML/wiki/Training-the-Year-Built-Model).
   - Until then, keep the candidate in the **training directory** as `model_<RunName>.pt`, not beside the deployed `model.pt`. Only `model.pt` is deployment content.
   - When it ships, keep the old model as `model_<old>.pt` in the training directory, record the provenance in the DiGi.YOLO README, re-export the ONNX model, and run the county rewrite before the new detector dates anything.
-  - train9 shipped this way on 2026-10-08. The labelled buildings' detections were rewritten with `ReferencesFilePath` (a few hours instead of weeks), the regressor was retrained on them ([DiGi.GIS.ML#13](https://github.com/ZiolkowskiJakub/DiGi.GIS.ML/issues/13)), then both were deployed. The every-county rewrite follows in [#23](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/23).
+  - train9 shipped this way on 2026-10-08. The labelled buildings' detections were rewritten with `ReferencesFilePath` (a few hours instead of weeks), the regressor was retrained on them ([DiGi.GIS.ML#13](https://github.com/DiGi-Organization/DiGi.GIS.ML/issues/13)), then both were deployed. The every-county rewrite follows in [#23](https://github.com/DiGi-Organization/DiGi.GIS.YOLO.UI/issues/23).
 
 ---
 
@@ -324,6 +324,6 @@ The run ends with a table such as train9's:
 
 * [[Running-a-County]] §12: the dataset, label check and evaluation modes on their own
 * [[Using-the-ConsoleApp]]: running the console app, exit codes
-* [YOLO detector training](https://github.com/ZiolkowskiJakub/DiGi.GIS.PostgreSQL.UI/wiki/YOLO-detector-training): the tray task
-* [DiGi.YOLO wiki](https://github.com/ZiolkowskiJakub/DiGi.YOLO/wiki): `Modify.Train`, the scripts, and weights provenance
-* [#12](https://github.com/ZiolkowskiJakub/DiGi.GIS.YOLO.UI/issues/12): the train9 retraining, with every measurement
+* [YOLO detector training](https://github.com/DiGi-Organization/DiGi.GIS.PostgreSQL.UI/wiki/YOLO-detector-training): the tray task
+* [DiGi.YOLO wiki](https://github.com/DiGi-Organization/DiGi.YOLO/wiki): `Modify.Train`, the scripts, and weights provenance
+* [#12](https://github.com/DiGi-Organization/DiGi.GIS.YOLO.UI/issues/12): the train9 retraining, with every measurement
