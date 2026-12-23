@@ -50,7 +50,7 @@ The split passes are still available for manual recovery — §6 — and their t
 ## 3. Step 0 — is the county ready?
 
 ```powershell
-PowerShell -ExecutionPolicy Bypass -File "DiGi.Maintenance/Scripts/CheckBuildingDataColumns.ps1" -CountyId 104106 -Group
+PowerShell -ExecutionPolicy Bypass -File "DiGi.GIS.WebAPI/Scripts/CheckBuildingDataColumns.ps1" -CountyId 104106 -Group
 ```
 
 A prepared county (104106, m. Świnoujście) against one that has never been swept (73485, part of słupski):
